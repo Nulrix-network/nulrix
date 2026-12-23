@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Nulrix Wallet",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Non-custodial Nulrix wallet (V7 / ZIP-248 with shielded Ironwood). Keys never leave this browser.",
   "minimum_chrome_version": "116",
   "action": {

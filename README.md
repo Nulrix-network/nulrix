@@ -1,11 +1,11 @@
 # Nulrix (`NLRX` / `tNLRX`)
 
 **Website & Explorer:** [nulrix.org](https://nulrix.org) | [testnet.nulrix.org](https://testnet.nulrix.org)
-**Repository & Releases:** [github.com/Nulrix-network/nulrix](https://github.com/Nulrix-network/nulrix) | [Releases (`m3.2-testnet0`)](https://github.com/Nulrix-network/nulrix/releases/tag/m3.2-testnet0) | [Release Signers (`RELEASE_SIGNERS`)](RELEASE_SIGNERS) (`SHA256:8x+ff3ULJkwSvSgXhcqbWCKU8MX5UGCJdF19Fys1wV8`)
+**Repository & Releases:** [github.com/Nulrix-network/nulrix](https://github.com/Nulrix-network/nulrix) | [Node & Miner (`m3.2-testnet0`)](https://github.com/Nulrix-network/nulrix/releases/tag/m3.2-testnet0) | [Wallet (`wallet-v0.2.2`)](https://github.com/Nulrix-network/nulrix/releases/tag/wallet-v0.2.2) | [Release Signers (`RELEASE_SIGNERS`)](RELEASE_SIGNERS) (`SHA256:8x+ff3ULJkwSvSgXhcqbWCKU8MX5UGCJdF19Fys1wV8`)
 
 **Current Status:** Public **Testnet-0 (M3.2)** live (`tNLRX`, P2P magic `TNC\x02`).
 - **Implemented and bit-exact verified (Rust / Python / CUDA):** Nulrix PoW v1.2 (`9/9` golden vectors), canonical `116`-byte header codec, integer ASERT (`aserti3-2d`), Fair-Launch emission math, and standalone `0%` dev-fee CUDA Tensor-Core miner/verifier (`0 B` stack, `0/0` spills across `sm_70/75/86/89`).
-- **Node, Pool, Wallet, and Explorer:** `node/zebra` (pinned `ZcashFoundation/zebra v8.0.1` fork with Nulrix PoW v1.2 + 2-epoch LRU cache, integer ASERT, stepped Dev Fund, and **Ironwood-only + V7 (`NU8`)** from block `1`), hardened public Stratum server (`tensorcash_pool`), read-only Wallet API gateway (`tensorcash-wallet-api` with `/v1/build` attestation and `/v1/pools` directory), zero-dependency explorer (`testnet.nulrix.org`), and **Nulrix Wallet v0.2.1** Chrome MV3 extension.
+- **Node, Pool, Wallet, and Explorer:** `node/zebra` (pinned `ZcashFoundation/zebra v8.0.1` fork with Nulrix PoW v1.2 + 2-epoch LRU cache, integer ASERT, stepped Dev Fund, and **Ironwood-only + V7 (`NU8`)** from block `1`), hardened public Stratum server (`tensorcash_pool`), read-only Wallet API gateway (`tensorcash-wallet-api` with `/v1/build` attestation and `/v1/pools` directory), zero-dependency explorer (`testnet.nulrix.org`), and **Nulrix Wallet v0.2.2** Chrome MV3 extension (`nulrix-wallet-chrome-v0.2.2.zip` on [`wallet-v0.2.2`](https://github.com/Nulrix-network/nulrix/releases/tag/wallet-v0.2.2)).
 - **Not yet audited for Mainnet:** Public Testnet-0 soak testing and an independent diff audit are required before Mainnet launch or Mainnet privacy claims.
 - **Legacy internal naming note:** Testnet-0 internal crate and CLI binaries keep the legacy `tensorhash_*` naming from early development; full internal rename is scheduled for Mainnet (M4). Wire-level protocol constants (`TNC\x02` P2P magic, `TensorCash-v1.2-HeaderHash` / `TensorCash-v1.2-BlockID` BLAKE3 domain tags) and existing Cargo crate/binary names (`tensorhash`, `tensorcash_pool`, `tensorhash_miner`, `tensorhash_cli`, `tensorcash-wallet-api`) are preserved unchanged to keep Testnet-0 consensus and golden vectors bit-identical.
 
@@ -48,7 +48,7 @@ ssh-keygen -Y verify -f RELEASE_SIGNERS -I release@nulrix.org -n file -s SHA256S
 sha256sum -c SHA256SUMS
 ```
 
-## Nulrix Wallet Trust Model (`v0.2.1`)
+## Nulrix Wallet Trust Model (`v0.2.2`)
 
 - **Privacy:** Private keys remain in the wallet; Halo 2 proofs are generated locally in the browser and broadcast with the transaction.
 - **Created on your device:** keys and 24-word seed stay inside local browser WASM/storage; Halo 2 proofs are generated locally in browser WASM.
@@ -77,7 +77,7 @@ Single source of truth enforced by Rust unit tests (`crates/tensorhash/src/netwo
 - [48-Hour Multi-Node WAN Soak Test Report](docs/M3_2_SOAK_48H_REPORT.md)
 - [Status & Incidents Log](docs/INCIDENTS.md)
 - [Pool Integration Guide (Stratum, CLI vectors, and 3rd-party pool bonus)](docs/POOL_INTEGRATION.md)
-- [Nulrix Wallet v0.2.1 Guide and Build Instructions](wallet/README.md)
+- [Nulrix Wallet v0.2.2 Guide and Build Instructions](wallet/README.md)
 - [M2 Validation Report and offline fork reconstruction](docs/M2_VALIDATION_REPORT.md)
 - [Canonical Testnet-0 Parameters (JSON)](docs/TESTNET0_PARAMS.json)
 - [System Architecture](docs/ARCHITECTURE.md)

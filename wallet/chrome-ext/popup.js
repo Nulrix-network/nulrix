@@ -18,7 +18,7 @@ import { formatZat, normalizeMnemonic, wordCount, shortId, parseAmount } from '.
 import { encodeQR, drawQR } from './qr.js';
 import { previewSend, prepareSend, prepareIronwoodSend, buildIronwoodRequest, executeSend, SendError, validateMemo, addressKind } from './send.js';
 
-const VERSION = '0.2.1';
+const VERSION = '0.2.2';
 const POLL_MS = 20_000;
 const REVEAL_MS = 60_000;
 const ACCOUNT_INDEX = 0;
@@ -809,6 +809,7 @@ function renderSendForm(body, st) {
         if (amount === null || amount === undefined || amount <= 0n) throw new SendError('invalid-amount', 'Enter an amount greater than zero.');
         st.snapshot = await prepareIronwoodSend({ client: client(), core: S.core, account: acct, network: effNet(), mode: st.mode, destination: st.to.trim(), amount, memo: st.mode === 'unshield' ? '' : st.memo, stateJson: S.shieldState, shieldedBalance: S.shieldedBalance });
         st.view = 'ironwood-review';
+        st.busy = false;
         renderTab();
         return;
       }
@@ -816,6 +817,7 @@ function renderSendForm(body, st) {
         client: client(), core: S.core, account: acct, network: effNet(), toText: st.to, amountText: st.amount, maxMode: st.max,
       });
       st.view = 'review';
+      st.busy = false;
       renderTab();
     } catch (ex) {
       st.error = errText(ex);
@@ -823,8 +825,9 @@ function renderSendForm(body, st) {
       reviewBtn.textContent = 'Review';
       updateSendPreview();
       return;
+    } finally {
+      st.busy = false;
     }
-    st.busy = false;
   });
   body.append(form);
   updateSendPreview();
@@ -905,7 +908,7 @@ function renderReview(body, st) {
   const tk = ticker();
   const err = h('div', { class: 'error', role: 'alert', text: st.error ?? '' });
   const confirmBtn = h('button', { class: 'primary big', type: 'button', text: 'Confirm & broadcast' });
-  const backBtn = h('button', { class: 'secondary big', type: 'button', text: 'Back', onclick: () => { st.view = 'form'; st.snapshot = null; st.error = null; renderTab(); } });
+  const backBtn = h('button', { class: 'secondary big', type: 'button', text: 'Back', onclick: () => { st.busy = false; st.view = 'form'; st.snapshot = null; st.error = null; renderTab(); } });
   const line = (label, value, cls = '') => h('div', { class: 'review-row' }, h('div', { class: 'muted small', text: label }), h('div', { class: `mono ${cls}`, text: value }));
   confirmBtn.addEventListener('click', async () => {
     if (st.busy) return;
@@ -950,7 +953,7 @@ function renderIronwoodReview(body, st) {
   const snap = st.snapshot, tk = ticker();
   const err = h('div', { class: 'error', role: 'alert', text: st.error ?? '' });
   const confirm = h('button', { class: 'primary big', type: 'button', text: 'Prove & broadcast' });
-  const back = h('button', { class: 'secondary big', type: 'button', text: 'Back', onclick: () => { st.view = 'form'; st.snapshot = null; renderTab(); } });
+  const back = h('button', { class: 'secondary big', type: 'button', text: 'Back', onclick: () => { st.busy = false; st.view = 'form'; st.snapshot = null; renderTab(); } });
   const line = (label, value, cls = '') => h('div', { class: 'review-row' }, h('div', { class: 'muted small', text: label }), h('div', { class: `mono ${cls}`, text: value }));
   confirm.addEventListener('click', async () => {
     if (st.busy) return;
@@ -979,7 +982,7 @@ function renderJob(body, st) {
     j?.txid ? h('div', { class: 'card' }, h('div', { class: 'muted small', text: 'Transaction ID' }), h('div', { class: 'mono addr-text', text: j.txid }), j.gatewayTxid && j.gatewayTxid !== j.txid ? h('div', { class: 'banner warn', text: `Gateway txid: ${j.gatewayTxid}` }) : null) : null,
     h('div', { class: 'row' }, j?.txid ? h('button', { class: 'secondary', type: 'button', text: 'Copy txid', onclick: () => copyText(j.txid, 'Transaction ID copied') }) : null,
       h('button', { class: 'primary', type: 'button', text: 'Activity', onclick: () => switchTab('activity') }),
-      h('button', { class: 'secondary', type: 'button', text: 'New send', onclick: () => { st.view = 'form'; st.job = null; st.jobId = null; st.mode = 'transparent'; st.to = ''; st.amount = ''; st.memo = ''; renderTab(); } }))));
+      h('button', { class: 'secondary', type: 'button', text: 'New send', onclick: () => { st.busy = false; st.view = 'form'; st.job = null; st.jobId = null; st.mode = 'transparent'; st.to = ''; st.amount = ''; st.memo = ''; renderTab(); } }))));
 }
 
 function renderDone(body, st) {

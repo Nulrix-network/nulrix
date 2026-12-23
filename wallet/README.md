@@ -1,16 +1,17 @@
-# Nulrix Wallet v0.2.1 (`NLRX` / `tNLRX`)
+# Nulrix Wallet v0.2.2 (`NLRX` / `tNLRX`)
 
 Экспериментальный Chrome MV3 кошелёк для Nulrix V7 (ZIP-248 / Nu8, `0x42e13092`). **Только новый тестовый сид и тестовые средства (`tNLRX`).** Не предназначен для хранения реальных средств и не проходил независимый аудит. Поддерживает прозрачные переводы, Shield (`t -> z`), Private (`z -> z`) и Unshield (`z -> t`). Memo для щитированного получателя — до 512 байт UTF-8. TEX — альтернативная кодировка того же P2PKH-получателя, а не отдельный баланс.
 
 ## Модель доверия кошелька
 
-- **Created on your device:** keys, 24-word seed, and Halo 2 proofs stay inside local browser WASM/storage.
+- **Privacy:** Private keys remain in the wallet; Halo 2 proofs are generated locally in the browser and broadcast with the transaction.
+- **Created on your device:** keys and 24-word seed stay inside local browser WASM/storage; Halo 2 proofs are generated locally in browser WASM.
 - **Signed where you review it:** transfers and Testnet-0 claims are signed locally after you check recipient and fee.
 - **Relayed, not held:** the gateway only serves compact chain data and broadcasts signed bytes.
 
 ## Установка в Chrome
 
-1. Требуется Chrome 116 или новее. Скачайте релиз `nulrix-wallet-chrome-v0.2.1.zip` из [https://github.com/Nulrix-network/nulrix/releases](https://github.com/Nulrix-network/nulrix/releases) (`[TBD: M3.2-tag]`), проверьте подпись `SHA256SUMS.sig` по [`RELEASE_SIGNERS`](../RELEASE_SIGNERS) (`SHA256:8x+ff3ULJkwSvSgXhcqbWCKU8MX5UGCJdF19Fys1wV8`, а также GitHub Build Provenance Attestations):
+1. Требуется Chrome 116 или новее. Скачайте патч-релиз `nulrix-wallet-chrome-v0.2.2.zip` из [https://github.com/Nulrix-network/nulrix/releases/tag/wallet-v0.2.2](https://github.com/Nulrix-network/nulrix/releases/tag/wallet-v0.2.2), проверьте подпись `SHA256SUMS.sig` по [`RELEASE_SIGNERS`](../RELEASE_SIGNERS) (`SHA256:8x+ff3ULJkwSvSgXhcqbWCKU8MX5UGCJdF19Fys1wV8`):
    ```sh
    ssh-keygen -Y verify -f RELEASE_SIGNERS -I release@nulrix.org -n file -s SHA256SUMS.sig < SHA256SUMS
    sha256sum -c SHA256SUMS
@@ -52,7 +53,7 @@ cargo install wasm-bindgen-cli --version 0.2.114 --locked
 cargo build --offline --locked -p tensorcash-wallet-api --release
 cargo test --offline --locked --workspace
 node --test chrome-ext/tests/*.test.mjs
-python3 scripts/package-extension.py  # nulrix-wallet-chrome-v0.2.1.zip и .sha256 в wallet/dist/
+python3 scripts/package-extension.py  # nulrix-wallet-chrome-v0.2.2.zip и .sha256 в wallet/dist/
 ```
 
 Для WASM нужен `clang`. Сборка не требует Node-пакетов, CDN или npm-бандлера. `node scripts/wasm-e2e.mjs smoke` проверяет именно локальный WASM из расширения. `python3 scripts/regtest-e2e.py --out /tmp/tensorcash-wallet-e2e` использует проверенный RC3 `zebrad`, отдельное временное состояние, локальные порты 38632/38633/18680 и уже собранную утилиту `tensorcash_regtest_tx` для обычного CPU-майнинга Regtest; тест не использует GPU. После 102 блоков он меняет получателя награды только в изолированном стенде, чтобы проверить точные дельты баланса A. Не используйте тестовые мнемоники из скрипта где-либо ещё.
@@ -61,7 +62,7 @@ python3 scripts/package-extension.py  # nulrix-wallet-chrome-v0.2.1.zip и .sha2
 
 ```bash
 ./target/release/tensorcash-wallet-api --bind 127.0.0.1:18080 \
-  --node-rpc 127.0.0.1:28232 --network testnet0 --cors-origin '*' --rate-limit-rpm 120
+  --node-rpc 127.0.0.1:28232 --network testnet0 --cors-origin '*' --rate-limit-rpm 1200
 ```
 
 Аттестация сборки живого шлюза доступна на `GET /v1/build` (например, `https://testnet.nulrix.org/v1/build`), а ончейн-каталог пулов — на `GET /v1/pools`. На Regtest выберите `--network regtest` и его собственный RPC. Для развёртывания ограничьте CORS origin и оставьте upstream RPC на loopback. Шлюз не заменяет аутентификацию на внешней инфраструктуре и не проксирует произвольные методы. Для прозрачных переводов MAX подбирает до 512 UTXO в одном переводе; крупный раздробленный баланс потребует нескольких переводов.

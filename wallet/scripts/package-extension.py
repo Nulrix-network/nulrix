@@ -16,7 +16,7 @@ FILES = (
     'wasm/tensorcash_wallet_core.js', 'wasm/tensorcash_wallet_core_bg.wasm',
 )
 manifest = json.loads((EXT / 'manifest.json').read_bytes())
-assert manifest['version'] == '0.2.1' and manifest['manifest_version'] == 3
+assert manifest['version'] == '0.2.2' and manifest['manifest_version'] == 3
 assert (EXT / 'wasm/tensorcash_wallet_core_bg.wasm').read_bytes().startswith(b'\0asm')
 DIST.mkdir(exist_ok=True)
 stem = DIST / f"nulrix-wallet-chrome-v{manifest['version']}"

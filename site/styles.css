@@ -292,6 +292,36 @@ a:focus-visible {
   color: var(--muted);
 }
 
+.demo-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.demo-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.demo-video {
+  width: 100%;
+  display: block;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: #000;
+  aspect-ratio: 16 / 9;
+}
+
+.demo-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
 .fact {
   background: var(--surface);
   border: 1px solid var(--border);

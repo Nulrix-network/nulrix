@@ -12,7 +12,7 @@ const RUNTIME_JS = ['popup.js', 'ui.js', 'core.js', 'vault.js', 'api.js', 'send.
 test('manifest per spec', () => {
   assert.equal(manifest.manifest_version, 3);
   assert.equal(manifest.name, 'Nulrix Wallet');
-  assert.equal(manifest.version, '0.2.1');
+  assert.equal(manifest.version, '0.2.2');
   assert.equal(manifest.background.type, 'module');
   assert.ok(manifest.permissions.includes('offscreen'));
   assert.deepEqual(manifest.permissions, ['storage', 'offscreen']);

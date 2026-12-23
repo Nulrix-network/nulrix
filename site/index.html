@@ -51,7 +51,8 @@
       <div class="cta-row">
         <a class="btn primary" href="#quickstart">Start mining</a>
         <a class="btn" href="https://testnet.nulrix.org">Open Explorer &amp; Leaderboard</a>
-        <a class="btn" href="https://github.com/Nulrix-network/nulrix/releases/tag/m3.2-testnet0">Releases &amp; Wallet (m3.2-testnet0)</a>
+        <a class="btn" href="https://github.com/Nulrix-network/nulrix/releases/tag/m3.2-testnet0">Node &amp; Miner (m3.2-testnet0)</a>
+        <a class="btn" href="https://github.com/Nulrix-network/nulrix/releases/tag/wallet-v0.2.2">Wallet v0.2.2 (Chrome)</a>
         <a class="btn" href="https://github.com/Nulrix-network/nulrix/blob/main/docs/POOL_INTEGRATION.md">Pool Integration Guide</a>
       </div>
 
@@ -107,12 +108,33 @@
         </div>
       </div>
 
+      <div class="card demo-card" id="demo-video">
+        <div class="demo-card-head">
+          <strong class="strong small">Unedited Single-Take Live Demo (Testnet-0 M3.2 + Nulrix Wallet v0.2.2, 2026-12-23 UTC)</strong>
+          <a class="link small mono" href="/media/nulrix-testnet0-demo.mp4">Direct MP4 (7.4 MB, 1280x720)</a>
+        </div>
+        <video class="demo-video" controls preload="metadata" playsinline poster="/media/nulrix-testnet0-demo-poster.png">
+          <source src="/media/nulrix-testnet0-demo.mp4" type="video/mp4">
+          Your browser does not support HTML5 video. Download <a class="link" href="/media/nulrix-testnet0-demo.mp4">nulrix-testnet0-demo.mp4</a>.
+        </video>
+        <div class="demo-meta small muted">
+          <span>
+            One continuous unedited take (143.6 s, no cuts or speedups): Tesla V100 CUDA miner on
+            <span class="mono">pool.testnet.nulrix.org:3333</span> + live <span class="mono">Nulrix Wallet v0.2.2</span>
+            Halo 2 WASM shield (<span class="mono">32.6 s</span>, confirmed block <span class="mono">17,301</span>,
+            txid <span class="mono break">3ff9e55d0971ef78b4952628a9e8485724da24bd9d2e6c8d5e7dc7f5b5dea934</span>).
+          </span>
+          <span>
+            Verified live UI e2e <span class="mono">t -&gt; z -&gt; z</span> (<span class="mono">v0.2.2</span>):
+            <span class="mono">t -&gt; z</span> block <span class="mono">17,265</span>
+            (<span class="mono break">ff7a69bf2080015006aa12f35309ae3a9866ec796e97c92fe8647c5bb0af6d5f</span>) |
+            <span class="mono">z -&gt; z</span> block <span class="mono">17,274</span>
+            (<span class="mono break">01576fef86049bcbfca7d545b62f64459074dc6f3020f98ba8999f3c3b648cb9</span>).
+          </span>
+        </div>
+      </div>
+
       <div class="hero-notes">
-        <p class="hero-note small muted" id="demo-video-note">
-          <strong class="strong">90-second unedited demo:</strong> publishing with M3.2 release (verify
-          <span class="mono">RELEASE_SIGNERS</span> and mine first accepted share on
-          <span class="mono">pool.testnet.nulrix.org:3333</span>).
-        </p>
         <p class="hero-note warn-note small" id="audit-status">
           No independent audit yet (internal developer self-audit only; external consensus audit planned before Mainnet M4).
         </p>
@@ -141,7 +163,7 @@
         <article class="card">
           <h3>Ironwood Privacy (Halo 2)</h3>
           <p>
-            Non-custodial Chrome extension (<span class="mono">Nulrix Wallet v0.2.1</span>). Private keys remain in
+            Non-custodial Chrome extension (<span class="mono">Nulrix Wallet v0.2.2</span>). Private keys remain in
             the wallet; Halo 2 proofs are generated locally in the browser and broadcast with the transaction.
           </p>
           <ul class="detail-list small muted">
@@ -310,7 +332,7 @@
             <span class="pill live">Live</span>
           </div>
           <p class="small muted">
-            Public Testnet-0, public Stratum pool, Nulrix Wallet v0.2.1 (Chrome WASM), signed releases (<span class="mono">ssh-keygen -Y</span>).
+            Public Testnet-0, public Stratum pool, Nulrix Wallet v0.2.2 (Chrome WASM), signed releases (<span class="mono">ssh-keygen -Y</span>).
           </p>
         </article>
 
