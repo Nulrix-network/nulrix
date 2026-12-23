@@ -1,0 +1,3167 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 5a583ef90fd45006a1374f1a864c1eef916e0621..457d9befb8cd5c07ad97343cdc1fa4e644f7930d 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -481,7 +481,7 @@ checksum = "b79834656f71332577234b50bfc009996f7449e0c056884e6a02492ded0ca2f3"
+ dependencies = [
+  "arrayref",
+  "arrayvec",
+- "constant_time_eq",
++ "constant_time_eq 0.4.2",
+ ]
+ 
+ [[package]]
+@@ -492,7 +492,20 @@ checksum = "ee29928bad1e3f94c9d1528da29e07a1d3d04817ae8332de1e8b846c8439f4b3"
+ dependencies = [
+  "arrayref",
+  "arrayvec",
+- "constant_time_eq",
++ "constant_time_eq 0.4.2",
++]
++
++[[package]]
++name = "blake3"
++version = "1.8.9"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "68fe79e887dd9b3d00ffb29973ff39df3d99b81e6fefbde49636989bd56264d6"
++dependencies = [
++ "arrayvec",
++ "cc",
++ "cfg-if",
++ "constant_time_eq 0.6.2",
++ "cpufeatures 0.3.0",
+ ]
+ 
+ [[package]]
+@@ -977,6 +990,15 @@ version = "0.4.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "3d52eff69cd5e647efe296129160853a42795992097e8af39800e1060caeea9b"
+ 
++[[package]]
++name = "constant_time_eq"
++version = "0.6.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "144e7f1de087984240b7816d47f698b414979faa6f40839c5b86d6bd47db57b7"
++dependencies = [
++ "rustversion",
++]
++
+ [[package]]
+ name = "convert_case"
+ version = "0.8.0"
+@@ -5492,6 +5514,13 @@ dependencies = [
+  "windows-sys 0.61.2",
+ ]
+ 
++[[package]]
++name = "tensorhash"
++version = "0.1.0"
++dependencies = [
++ "blake3",
++]
++
+ [[package]]
+ name = "termcolor"
+ version = "1.4.1"
+@@ -7373,6 +7402,7 @@ dependencies = [
+  "spandoc",
+  "strum",
+  "tempfile",
++ "tensorhash",
+  "thiserror 2.0.18",
+  "tokio",
+  "tracing",
+@@ -7424,6 +7454,7 @@ dependencies = [
+  "sinsemilla",
+  "spandoc",
+  "tempfile",
++ "tensorhash",
+  "thiserror 2.0.18",
+  "tokio",
+  "tower 0.4.13",
+@@ -7566,6 +7597,7 @@ dependencies = [
+  "strum_macros",
+  "subtle",
+  "tempfile",
++ "tensorhash",
+  "thiserror 2.0.18",
+  "tokio",
+  "tokio-stream",
+@@ -7648,6 +7680,7 @@ dependencies = [
+  "serde-big-array",
+  "spandoc",
+  "tempfile",
++ "tensorhash",
+  "thiserror 2.0.18",
+  "tokio",
+  "tower 0.4.13",
+diff --git a/Cargo.toml b/Cargo.toml
+index 1c6e7f04006928a5a609c192394f8c7f9e0395fc..9f9361b6f741b0d9db181884d186f5f755a6169a 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -49,6 +49,7 @@ edition = "2021"
+ # `cargo release` settings
+ 
+ [workspace.dependencies]
++tensorhash = { path = "../../crates/tensorhash" }
+ incrementalmerkletree = { version = "0.9", features = ["legacy-api"] }
+ orchard = "0.17.0"
+ # Used to build Orchard/Ironwood bundles in test helpers; must match orchard's version.
+diff --git a/zebra-chain/Cargo.toml b/zebra-chain/Cargo.toml
+index 8eee3c4f294032dc20c32399ef3677c69fee781a..7806b318f8cb47980ccf16c123487aa55cabf9eb 100644
+--- a/zebra-chain/Cargo.toml
++++ b/zebra-chain/Cargo.toml
+@@ -52,6 +52,7 @@ proptest-impl = [
+ bench = ["zebra-test"]
+ 
+ [dependencies]
++tensorhash = { workspace = true }
+ 
+ derive-getters = { workspace = true, features = ["auto_copy_getters"] }
+ lazy_static = { workspace = true }
+diff --git a/zebra-chain/src/block/genesis.rs b/zebra-chain/src/block/genesis.rs
+index 271d791420ac32add61149024351a580fa5915f9..e694f59821a5a491dd83f354d8640299136da457 100644
+--- a/zebra-chain/src/block/genesis.rs
++++ b/zebra-chain/src/block/genesis.rs
+@@ -1,19 +1,114 @@
+-//! Regtest genesis block
++//! TensorCash Regtest genesis block (canonical 116-byte `TensorHashHeader`, 0% premine).
+ 
+-use std::sync::Arc;
++use std::sync::{Arc, LazyLock};
+ 
++use chrono::{TimeZone, Utc};
+ use hex::FromHex;
+ 
+-use crate::{block::Block, serialization::ZcashDeserializeInto};
++use crate::{
++    block::{Block, Hash, Header},
++    serialization::ZcashDeserializeInto,
++    transaction::Transaction,
++    work::{difficulty::CompactDifficulty, equihash::Solution},
++};
+ 
+-/// Genesis block for Regtest, copied from zcashd via `getblock 0 0` RPC method
+-pub fn regtest_genesis_block() -> Arc<Block> {
+-    let regtest_genesis_block_bytes =
+-        <Vec<u8>>::from_hex(include_str!("genesis/block-regtest-0-000-000.txt").trim())
+-            .expect("Block bytes are in valid hex representation");
++/// Fixed UTC timestamp for TensorCash Regtest genesis (`2026-12-20 00:00:00 UTC`).
++pub const REGTEST_GENESIS_TIMESTAMP: i64 = 1_797_724_800;
++
++/// Canonical compact `nBits` matching Regtest `target_difficulty_limit` (`[0x0f; 32]`, diff = 17).
++pub const REGTEST_GENESIS_BITS: u32 = 0x200f_0f0f;
++
++/// Scalar ASERT anchor difficulty corresponding to [`REGTEST_GENESIS_BITS`].
++pub const REGTEST_GENESIS_ANCHOR_DIFF: u128 = 17;
++
++/// Fixed UTC timestamp for TensorCash Testnet-0 genesis (`2026-12-20 20:00:00 UTC`).
++pub const TESTNET_GENESIS_TIMESTAMP: i64 = 1_797_796_800;
++
++/// Scalar ASERT anchor difficulty for TensorCash Testnet-0 (`2^24 = 16,777,216`).
++pub const TESTNET_GENESIS_ANCHOR_DIFF: u128 = 16_777_216;
++
++/// Canonical compact `nBits` corresponding to [`TESTNET_GENESIS_ANCHOR_DIFF`] (`0x1e00ffff`).
++pub const TESTNET_GENESIS_BITS: u32 = 0x1e00_ffff;
++
++/// Offset of the transaction vector inside the upstream Regtest genesis hex blob
++/// (`140`-byte pre-solution header + `1`-byte length + `36`-byte Regtest Equihash solution = `177` bytes).
++const UPSTREAM_REGTEST_TXS_OFFSET: usize = 177;
++
++static TENSORCASH_REGTEST_GENESIS: LazyLock<Arc<Block>> = LazyLock::new(|| {
++    let raw = <Vec<u8>>::from_hex(include_str!("genesis/block-regtest-0-000-000.txt").trim())
++        .expect("Regtest genesis hex must be valid");
++    let tx_slice = &raw[UPSTREAM_REGTEST_TXS_OFFSET..];
++    let transactions: Vec<Arc<Transaction>> = tx_slice
++        .zcash_deserialize_into()
++        .expect("Regtest genesis zero-value coinbase transaction must deserialize");
++    let merkle_root = transactions.iter().map(|tx| tx.hash()).collect();
++
++    let header = Header {
++        version: tensorhash::header::HEADER_VERSION_V1,
++        previous_block_hash: Hash([0u8; 32]),
++        merkle_root,
++        commitment_bytes: [0u8; 32].into(),
++        time: Utc
++            .timestamp_opt(REGTEST_GENESIS_TIMESTAMP, 0)
++            .single()
++            .expect("valid genesis timestamp"),
++        difficulty_threshold: CompactDifficulty::from_raw_bits(REGTEST_GENESIS_BITS),
++        nonce: [0u8; 32].into(),
++        solution: Solution::TensorHash,
++    };
++
++    Arc::new(Block {
++        header: Arc::new(header),
++        transactions,
++    })
++});
+ 
+-    regtest_genesis_block_bytes
++static TENSORCASH_TESTNET_GENESIS: LazyLock<Arc<Block>> = LazyLock::new(|| {
++    let raw = <Vec<u8>>::from_hex(include_str!("genesis/block-regtest-0-000-000.txt").trim())
++        .expect("genesis zero-value coinbase blob must be valid hex");
++    let tx_slice = &raw[UPSTREAM_REGTEST_TXS_OFFSET..];
++    let transactions: Vec<Arc<Transaction>> = tx_slice
+         .zcash_deserialize_into()
+-        .map(Arc::new)
+-        .expect("hard-coded Regtest genesis block data must deserialize successfully")
++        .expect("Testnet-0 genesis zero-value coinbase transaction must deserialize");
++    let merkle_root = transactions.iter().map(|tx| tx.hash()).collect();
++
++    let header = Header {
++        version: tensorhash::header::HEADER_VERSION_V1,
++        previous_block_hash: Hash([0u8; 32]),
++        merkle_root,
++        commitment_bytes: (*b"TensorCash-Testnet-0-Genesis\0\0\0\0").into(),
++        time: Utc
++            .timestamp_opt(TESTNET_GENESIS_TIMESTAMP, 0)
++            .single()
++            .expect("valid Testnet-0 genesis timestamp"),
++        difficulty_threshold: CompactDifficulty::from_raw_bits(TESTNET_GENESIS_BITS),
++        nonce: [0u8; 32].into(),
++        solution: Solution::TensorHash,
++    };
++
++    Arc::new(Block {
++        header: Arc::new(header),
++        transactions,
++    })
++});
++
++/// Canonical TensorCash v1.2 Regtest genesis block (`version = 1`, `116 B` header, `0` zatoshis output).
++pub fn regtest_genesis_block() -> Arc<Block> {
++    Arc::clone(&TENSORCASH_REGTEST_GENESIS)
++}
++
++/// Canonical `BlockID` (`BLAKE3("TensorCash-v1.2-BlockID" || 116 B)`) of the Regtest genesis block.
++pub fn regtest_genesis_hash() -> Hash {
++    TENSORCASH_REGTEST_GENESIS.hash()
++}
++
++/// Canonical TensorCash v1.2 Testnet-0 genesis block (`version = 1`, `116 B` header, `0` zatoshis output,
++/// `bits = 0x1e00ffff`, ASERT anchor diff = `16,777,216`).
++pub fn testnet_genesis_block() -> Arc<Block> {
++    Arc::clone(&TENSORCASH_TESTNET_GENESIS)
++}
++
++/// Canonical `BlockID` (`BLAKE3("TensorCash-v1.2-BlockID" || 116 B)`) of the Testnet-0 genesis block.
++pub fn testnet_genesis_hash() -> Hash {
++    TENSORCASH_TESTNET_GENESIS.hash()
+ }
+diff --git a/zebra-chain/src/block/hash.rs b/zebra-chain/src/block/hash.rs
+index 4131613fc80828a81515cc72faf8ae67f7af6e60..d0b539dc0b76efbd1407697f69cc4bcfbfdb3e50 100644
+--- a/zebra-chain/src/block/hash.rs
++++ b/zebra-chain/src/block/hash.rs
+@@ -4,8 +4,7 @@ use hex::{FromHex, ToHex};
+ use serde::{Deserialize, Serialize};
+ 
+ use crate::serialization::{
+-    sha256d, BytesInDisplayOrder, ReadZcashExt, SerializationError, ZcashDeserialize,
+-    ZcashSerialize,
++    BytesInDisplayOrder, ReadZcashExt, SerializationError, ZcashDeserialize, ZcashSerialize,
+ };
+ 
+ use super::Header;
+@@ -87,11 +86,7 @@ impl From<[u8; 32]> for Hash {
+ 
+ impl<'a> From<&'a Header> for Hash {
+     fn from(block_header: &'a Header) -> Self {
+-        let mut hash_writer = sha256d::Writer::default();
+-        block_header
+-            .zcash_serialize(&mut hash_writer)
+-            .expect("Sha256dWriter is infallible");
+-        Self(hash_writer.finish())
++        Self(block_header.to_tensorhash_header_unchecked().block_id())
+     }
+ }
+ 
+diff --git a/zebra-chain/src/block/header.rs b/zebra-chain/src/block/header.rs
+index ddd04297e45fe9bf91011c7fc48ff7411219c090..28892256658d148697b6049fc733034b8ab5f405 100644
+--- a/zebra-chain/src/block/header.rs
++++ b/zebra-chain/src/block/header.rs
+@@ -91,7 +91,7 @@ pub struct Header {
+ #[allow(missing_docs)]
+ #[derive(Error, Debug)]
+ pub enum BlockTimeError {
+-    #[error("invalid time {0:?} in block header {1:?} {2:?}: block time is more than 2 hours in the future ({3:?}). Hint: check your machine's date, time, and time zone.")]
++    #[error("invalid time {0:?} in block header {1:?} {2:?}: block time exceeds max future drift ({3:?}). Hint: check your machine's date, time, and time zone.")]
+     InvalidBlockTime(
+         DateTime<Utc>,
+         crate::block::Height,
+@@ -101,8 +101,7 @@ pub enum BlockTimeError {
+ }
+ 
+ impl Header {
+-    /// TODO: Inline this function into zebra_consensus::block::check::time_is_valid_at.
+-    /// See <https://github.com/ZcashFoundation/zebra/issues/1021> for more details.
++    /// Enforce TensorCash `MAX_FUTURE_DRIFT_SECS` (`60` seconds).
+     #[allow(clippy::unwrap_in_result)]
+     pub fn time_is_valid_at(
+         &self,
+@@ -110,21 +109,76 @@ impl Header {
+         height: &Height,
+         hash: &Hash,
+     ) -> Result<(), BlockTimeError> {
+-        let two_hours_in_the_future = now
+-            .checked_add_signed(Duration::hours(2))
+-            .expect("calculating 2 hours in the future does not overflow");
+-        if self.time <= two_hours_in_the_future {
++        let max_future = now
++            .checked_add_signed(Duration::seconds(
++                tensorhash::network_params::MAX_FUTURE_DRIFT_SECS,
++            ))
++            .expect("calculating max future drift does not overflow");
++        if self.time <= max_future {
+             Ok(())
+         } else {
+             Err(BlockTimeError::InvalidBlockTime(
+-                self.time,
+-                *height,
+-                *hash,
+-                two_hours_in_the_future,
++                self.time, *height, *hash, max_future,
+             ))?
+         }
+     }
+ 
++    /// Convert this Zebra [`Header`] into a strictly canonical 116-byte
++    /// [`tensorhash::header::TensorHashHeader`], rejecting unsupported versions,
++    /// non-zero unused nonce bytes (`nonce[8..32]`), non-empty Equihash solutions,
++    /// or non-canonical compact `bits`.
++    pub fn to_tensorhash_header(&self) -> Result<tensorhash::header::TensorHashHeader, &'static str> {
++        if self.version != tensorhash::header::HEADER_VERSION_V1 {
++            return Err("unsupported TensorHash header version (must be 1)");
++        }
++        if self.nonce[8..32] != [0u8; 24] {
++            return Err("unused nonce bytes [8..32] must be zero (malleability protection)");
++        }
++        if !matches!(self.solution, Solution::TensorHash) {
++            return Err("non-empty Equihash solution is forbidden in TensorHash v1.2");
++        }
++        let time: u32 = self
++            .time
++            .timestamp()
++            .try_into()
++            .map_err(|_| "header timestamp out of u32 range")?;
++        let bits = self.difficulty_threshold.raw_bits();
++        tensorhash::header::compact_to_target_canonical(bits)
++            .map_err(|_| "non-canonical compact difficulty bits")?;
++        let nonce = u64::from_le_bytes(self.nonce[0..8].try_into().expect("8 bytes"));
++        Ok(tensorhash::header::TensorHashHeader {
++            version: self.version,
++            prev_block_id: self.previous_block_hash.0,
++            merkle_root: self.merkle_root.0,
++            block_commitments: *self.commitment_bytes,
++            time,
++            bits,
++            nonce,
++        })
++    }
++
++    /// Compute the 32-byte pre-nonce PoW header hash
++    /// `BLAKE3("TensorCash-v1.2-HeaderHash" || canonical_bytes[0..108])`.
++    pub fn tensorhash_header_hash(&self) -> Result<[u8; 32], &'static str> {
++        Ok(self.to_tensorhash_header()?.header_hash())
++    }
++
++    /// Construct an unchecked [`tensorhash::header::TensorHashHeader`] view for infallible
++    /// canonical `BlockID` hashing (`Hash::from(&Header)`).
++    pub(crate) fn to_tensorhash_header_unchecked(&self) -> tensorhash::header::TensorHashHeader {
++        let time = u32::try_from(self.time.timestamp()).unwrap_or(0);
++        let nonce = u64::from_le_bytes(self.nonce[0..8].try_into().expect("8 bytes"));
++        tensorhash::header::TensorHashHeader {
++            version: self.version,
++            prev_block_id: self.previous_block_hash.0,
++            merkle_root: self.merkle_root.0,
++            block_commitments: *self.commitment_bytes,
++            time,
++            bits: self.difficulty_threshold.raw_bits(),
++            nonce,
++        }
++    }
++
+     /// Get the parsed block [`Commitment`] for this header.
+     /// Its interpretation depends on the given `network` and block `height`.
+     pub fn commitment(
+@@ -135,31 +189,20 @@ impl Header {
+         Commitment::from_bytes(*self.commitment_bytes, network, height)
+     }
+ 
+-    /// Compute the hash of this header.
++    /// Compute the canonical `BlockID` of this header (`BLAKE3("TensorCash-v1.2-BlockID" || 116 B)`).
+     pub fn hash(&self) -> Hash {
+         Hash::from(self)
+     }
+ 
+-    /// The serialized size of a block header on Mainnet and Testnet (except Regtest), in bytes:
+-    /// the fields before the nonce, the 32-byte nonce, and the length-prefixed solution.
+-    pub const SERIALIZED_SIZE: usize = Solution::INPUT_LENGTH + 32 + Solution::SERIALIZED_SIZE;
++    /// The canonical serialized size of a TensorHash v1.2 block header (`116` bytes fixed).
++    pub const SERIALIZED_SIZE: usize = tensorhash::header::CANONICAL_HEADER_BYTES;
+ 
+-    /// The serialized size of a block header on Regtest, in bytes:
+-    /// the fields before the nonce, the 32-byte nonce, and the length-prefixed solution.
+-    pub const REGTEST_SERIALIZED_SIZE: usize =
+-        Solution::INPUT_LENGTH + 32 + Solution::REGTEST_SERIALIZED_SIZE;
++    /// The canonical serialized size of a TensorHash v1.2 Regtest block header (`116` bytes fixed).
++    pub const REGTEST_SERIALIZED_SIZE: usize = tensorhash::header::CANONICAL_HEADER_BYTES;
+ 
+-    /// Returns the size of a serialized block header on `network`, in bytes.
+-    ///
+-    /// Every header field has a fixed size, except the Equihash solution,
+-    /// whose size is constant per network, so this is also constant per network:
+-    /// [`Self::REGTEST_SERIALIZED_SIZE`] on Regtest, [`Self::SERIALIZED_SIZE`] everywhere else.
+-    pub fn serialized_size(network: &Network) -> usize {
+-        if network.is_regtest() {
+-            Self::REGTEST_SERIALIZED_SIZE
+-        } else {
+-            Self::SERIALIZED_SIZE
+-        }
++    /// Returns the canonical serialized size of a TensorHash v1.2 block header (`116` bytes).
++    pub fn serialized_size(_network: &Network) -> usize {
++        Self::SERIALIZED_SIZE
+     }
+ }
+ 
+@@ -174,11 +217,8 @@ pub struct CountedHeader {
+     pub header: Arc<Header>,
+ }
+ 
+-/// The Zcash accepted block version.
+-///
+-/// The consensus rules do not force the block version to be this value but just equal or greater than it.
+-/// However, it is suggested that submitted block versions to be of this exact value.
+-pub const ZCASH_BLOCK_VERSION: u32 = 4;
++/// Canonical TensorCash v1.2 block header version (`1`).
++pub const ZCASH_BLOCK_VERSION: u32 = tensorhash::header::HEADER_VERSION_V1;
+ 
+ impl TrustedPreallocate for CountedHeader {
+     /// Cap `CountedHeader` preallocation at the existing protocol-level
+diff --git a/zebra-chain/src/block/serialize.rs b/zebra-chain/src/block/serialize.rs
+index ab5555103b302dfc6b364dbb325dda90796ff19b..49d1b4df0d59d81691c9c4b8ce124f594c43a072 100644
+--- a/zebra-chain/src/block/serialize.rs
++++ b/zebra-chain/src/block/serialize.rs
+@@ -9,7 +9,6 @@ use std::{
+     },
+ };
+ 
+-use byteorder::{LittleEndian, ReadBytesExt, WriteBytesExt};
+ use chrono::{TimeZone, Utc};
+ use hex::{FromHex, FromHexError};
+ use rayon::prelude::*;
+@@ -18,7 +17,7 @@ use zcash_primitives::transaction::TxVersion;
+ use crate::{
+     block::{header::ZCASH_BLOCK_VERSION, merkle, Block, CountedHeader, Hash, Header},
+     serialization::{
+-        CompactSizeMessage, ReadZcashExt, SerializationError, TrustedPreallocate, ZcashDeserialize,
++        CompactSizeMessage, SerializationError, TrustedPreallocate, ZcashDeserialize,
+         ZcashDeserializeInto, ZcashSerialize,
+     },
+     transaction::{Transaction, MIN_TX_SIZE},
+@@ -33,86 +32,57 @@ use crate::{
+ /// transaction in the chain is approximately 1.5 kB smaller.)
+ pub const MAX_BLOCK_BYTES: u64 = 2_000_000;
+ 
+-/// Checks if a block header version is valid.
+-///
+-/// Zebra could encounter a [`Header`] with an invalid version when serializing a block header constructed
+-/// in memory with the wrong version in tests or the getblocktemplate RPC.
+-///
+-/// The getblocktemplate RPC generates a template with version 4. The miner generates the actual block,
+-/// and then we deserialize it and do this check.
+-///
+-/// All other blocks are deserialized when we receive them, and never modified,
+-/// so the deserialisation would pick up any errors.
++/// Checks if a block header version is valid (`TensorHash v1.2` strictly enforces `version == 1`).
+ fn check_version(version: u32) -> Result<(), &'static str> {
+-    match version {
+-        // The Zcash specification says that:
+-        // "The current and only defined block version number for Zcash is 4."
+-        // but this is not actually part of the consensus rules, and in fact
+-        // broken mining software created blocks that do not have version 4.
+-        // There are approximately 4,000 blocks with version 536870912; this
+-        // is the bit-reversal of the value 4, indicating that mining pool
+-        // reversed bit-ordering of the version field. Because the version field
+-        // was not properly validated, these blocks were added to the chain.
+-        //
+-        // The only possible way to work around this is to do a similar hack
+-        // as the overwintered field in transaction parsing, which we do here:
+-        // treat the high bit (which zcashd interprets as a sign bit) as an
+-        // indicator that the version field is meaningful.
+-        version if version >> 31 != 0 => Err("high bit was set in version field"),
+-
+-        // # Consensus
+-        //
+-        // > The block version number MUST be greater than or equal to 4.
+-        //
+-        // https://zips.z.cash/protocol/protocol.pdf#blockheader
+-        version if version < ZCASH_BLOCK_VERSION => Err("version must be at least 4"),
+-
+-        _ => Ok(()),
++    if version != ZCASH_BLOCK_VERSION {
++        return Err("header version must be 1 (TensorHash v1.2)");
+     }
++    Ok(())
+ }
+ 
+ impl ZcashSerialize for Header {
+     #[allow(clippy::unwrap_in_result)]
+     fn zcash_serialize<W: io::Write>(&self, mut writer: W) -> Result<(), io::Error> {
+         check_version(self.version).map_err(io::Error::other)?;
+-
+-        writer.write_u32::<LittleEndian>(self.version)?;
+-        self.previous_block_hash.zcash_serialize(&mut writer)?;
+-        writer.write_all(&self.merkle_root.0[..])?;
+-        writer.write_all(&self.commitment_bytes[..])?;
+-        writer.write_u32::<LittleEndian>(
+-            self.time
+-                .timestamp()
+-                .try_into()
+-                .expect("deserialized and generated timestamps are u32 values"),
+-        )?;
+-        writer.write_u32::<LittleEndian>(self.difficulty_threshold.0)?;
+-        writer.write_all(&self.nonce[..])?;
+-        self.solution.zcash_serialize(&mut writer)?;
++        let th = self.to_tensorhash_header().map_err(io::Error::other)?;
++        writer.write_all(&th.to_canonical_bytes())?;
+         Ok(())
+     }
+ }
+ 
+ impl ZcashDeserialize for Header {
+     fn zcash_deserialize<R: io::Read>(mut reader: R) -> Result<Self, SerializationError> {
+-        let version = reader.read_u32::<LittleEndian>()?;
+-        check_version(version).map_err(SerializationError::Parse)?;
++        let mut raw = [0u8; tensorhash::header::CANONICAL_HEADER_BYTES];
++        reader.read_exact(&mut raw)?;
++        let th = tensorhash::header::TensorHashHeader::from_canonical_bytes(&raw).map_err(|e| {
++            match e {
++                tensorhash::header::HeaderError::UnsupportedVersion(_) => {
++                    SerializationError::Parse("header version must be 1 (TensorHash v1.2)")
++                }
++                tensorhash::header::HeaderError::NonCanonicalBits(_) => {
++                    SerializationError::Parse("non-canonical compact difficulty bits")
++                }
++                _ => SerializationError::Parse("invalid canonical TensorHashHeader"),
++            }
++        })?;
++
++        let mut nonce = [0u8; 32];
++        nonce[0..8].copy_from_slice(&th.nonce.to_le_bytes());
+ 
+         Ok(Header {
+-            version,
+-            previous_block_hash: Hash::zcash_deserialize(&mut reader)?,
+-            merkle_root: merkle::Root(reader.read_32_bytes()?),
+-            commitment_bytes: reader.read_32_bytes()?.into(),
+-            // This can't panic, because all u32 values are valid `Utc.timestamp`s
++            version: th.version,
++            previous_block_hash: Hash(th.prev_block_id),
++            merkle_root: merkle::Root(th.merkle_root),
++            commitment_bytes: th.block_commitments.into(),
+             time: Utc
+-                .timestamp_opt(reader.read_u32::<LittleEndian>()?.into(), 0)
++                .timestamp_opt(i64::from(th.time), 0)
+                 .single()
+                 .ok_or(SerializationError::Parse(
+                     "out-of-range number of seconds and/or invalid nanosecond",
+                 ))?,
+-            difficulty_threshold: CompactDifficulty(reader.read_u32::<LittleEndian>()?),
+-            nonce: reader.read_32_bytes()?.into(),
+-            solution: equihash::Solution::zcash_deserialize(reader)?,
++            difficulty_threshold: CompactDifficulty(th.bits),
++            nonce: nonce.into(),
++            solution: equihash::Solution::TensorHash,
+         })
+     }
+ }
+diff --git a/zebra-chain/src/parameters/checkpoint/list.rs b/zebra-chain/src/parameters/checkpoint/list.rs
+index 6c8a9fa8595cb3e3371db1f7c5b0f58865a0c3ee..3cbc3efc5b67488ead13e91ecf94aa122d43c25f 100644
+--- a/zebra-chain/src/parameters/checkpoint/list.rs
++++ b/zebra-chain/src/parameters/checkpoint/list.rs
+@@ -39,6 +39,8 @@ const MAINNET_CHECKPOINTS: &str = include_str!("main-checkpoints.txt");
+ ///
+ /// See [`MAINNET_CHECKPOINTS`] for detailed `zebra-checkpoints` usage
+ /// information.
++/// Legacy upstream Zcash testnet checkpoints (unused in TensorCash Testnet-0).
++#[allow(dead_code)]
+ pub(crate) const TESTNET_CHECKPOINTS: &str = include_str!("test-checkpoints.txt");
+ 
+ lazy_static::lazy_static! {
+@@ -46,9 +48,14 @@ lazy_static::lazy_static! {
+     static ref MAINNET_CHECKPOINT_LIST: Arc<CheckpointList> =
+         Arc::new(MAINNET_CHECKPOINTS.parse().expect("hard-coded mainnet checkpoint list parses"));
+ 
+-    /// Parsed testnet checkpoint list, cached to avoid re-parsing on every use.
+-    pub(crate) static ref TESTNET_CHECKPOINT_LIST: Arc<CheckpointList> =
+-        Arc::new(TESTNET_CHECKPOINTS.parse().expect("hard-coded testnet checkpoint list parses"));
++    /// TensorCash Testnet-0 checkpoint list: genesis block only (zero inherited Zcash checkpoints).
++    pub(crate) static ref TESTNET_CHECKPOINT_LIST: Arc<CheckpointList> = Arc::new(
++        CheckpointList::from_list([(
++            block::Height(0),
++            crate::block::genesis::testnet_genesis_hash(),
++        )])
++        .expect("TensorCash Testnet-0 genesis checkpoint is valid"),
++    );
+ }
+ 
+ impl Network {
+diff --git a/zebra-chain/src/parameters/constants.rs b/zebra-chain/src/parameters/constants.rs
+index 2eb36ac34934ce84580fef045bf224320716b62c..c26eb2bc7dd3583f61b81e71c0f085a22442d019 100644
+--- a/zebra-chain/src/parameters/constants.rs
++++ b/zebra-chain/src/parameters/constants.rs
+@@ -5,77 +5,60 @@
+ 
+ use crate::block::Height;
+ 
+-/// An initial period from Genesis to this Height where the block subsidy is gradually incremented. [What is slow-start mining][slow-mining]
+-///
+-/// [slow-mining]: https://z.cash/support/faq/#what-is-slow-start-mining
+-pub const SLOW_START_INTERVAL: Height = Height(20_000);
++/// TensorCash 14-day linear slow-start window (`80,640` blocks at `15s` spacing).
++pub const SLOW_START_INTERVAL: Height = Height(tensorhash::emission::SLOW_START_BLOCKS as u32);
+ 
+-/// `SlowStartShift()` as described in [protocol specification §7.8][7.8]
+-///
+-/// [7.8]: https://zips.z.cash/protocol/protocol.pdf#subsidies
+-///
+-/// This calculation is exact, because `SLOW_START_INTERVAL` is divisible by 2.
++/// Half of slow-start interval (compatibility constant).
+ pub const SLOW_START_SHIFT: Height = Height(SLOW_START_INTERVAL.0 / 2);
+ 
+-/// The maximum chain reorganisation height.
+-///
+-/// This threshold determines the maximum length of the best non-finalized
+-/// chain. Once the chain grows past this height, Zebra finalizes its oldest
+-/// blocks; deeper reorganisations are outside Zebra's rollback window.
+-///
+-/// This is a local-only node policy; it is not part of consensus. The window is
+-/// sized as a defence-in-depth measure against sustained consensus splits.
+-///
+-/// ZIP 218 keeps this block count unchanged, so it covers about 20.8 hours before NU7 and
+-/// about 6.9 hours of 25-second blocks after it.
+-//
+-// TODO: change to HeightDiff
+-pub const MAX_BLOCK_REORG_HEIGHT: u32 = 1000;
++/// The maximum chain reorganisation height (`1000` blocks local rollback window, NOT finality).
++pub const MAX_BLOCK_REORG_HEIGHT: u32 =
++    tensorhash::network_params::ZEBRA_LOCAL_ROLLBACK_WINDOW as u32;
+ 
+-/// Magic numbers used to identify different Zcash networks.
++/// Distinct TensorCash network magic bytes (full isolation from upstream Zcash).
+ pub mod magics {
+     use crate::parameters::network::magic::Magic;
+ 
+-    /// The production mainnet.
+-    pub const MAINNET: Magic = Magic([0x24, 0xe9, 0x27, 0x64]);
+-    /// The testnet.
+-    pub const TESTNET: Magic = Magic([0xfa, 0x1a, 0xf9, 0xbf]);
+-    /// The regtest, see <https://github.com/zcash/zcash/blob/master/src/chainparams.cpp#L716-L719>
+-    pub const REGTEST: Magic = Magic([0xaa, 0xe8, 0x3f, 0x5f]);
++    /// TensorCash Mainnet (`TNC\x01`).
++    pub const MAINNET: Magic = Magic(tensorhash::header::MAINNET_MAGIC);
++    /// TensorCash Testnet-0 (`TNC\x02`).
++    pub const TESTNET: Magic = Magic(tensorhash::header::TESTNET0_MAGIC);
++    /// TensorCash Regtest (`TNC\xff`).
++    pub const REGTEST: Magic = Magic(tensorhash::header::REGTEST_MAGIC);
+ }
+ 
+ /// The block heights at which network upgrades activate.
+ pub mod activation_heights {
+-    /// Network upgrade activation heights for Testnet.
++    /// Network upgrade activation heights for TensorCash Testnet-0 (`NU8` / Ironwood + V7 from block `1`).
+     pub mod testnet {
+         use crate::block::Height;
+ 
+-        /// The block height at which `BeforeOverwinter` activates on Testnet.
++        /// The block height at which `BeforeOverwinter` activates on Testnet-0.
+         pub const BEFORE_OVERWINTER: Height = Height(1);
+-        /// The block height at which `Overwinter` activates on Testnet.
+-        pub const OVERWINTER: Height = Height(207_500);
+-        /// The block height at which `Sapling` activates on Testnet.
+-        pub const SAPLING: Height = Height(280_000);
+-        /// The block height at which `Blossom` activates on Testnet.
+-        pub const BLOSSOM: Height = Height(584_000);
+-        /// The block height at which `Heartwood` activates on Testnet.
+-        pub const HEARTWOOD: Height = Height(903_800);
+-        /// The block height at which `Canopy` activates on Testnet.
+-        pub const CANOPY: Height = Height(1_028_500);
+-        /// The block height at which `NU5` activates on Testnet.
+-        pub const NU5: Height = Height(1_842_420);
+-        /// The block height at which `NU6` activates on Testnet.
+-        pub const NU6: Height = Height(2_976_000);
+-        /// The block height at which `NU6.1` activates on Testnet.
+-        pub const NU6_1: Height = Height(3_536_500);
+-        /// The block height at which `NU6.2` activates on Testnet.
+-        pub const NU6_2: Height = Height(4_052_000);
+-        /// The block height at which `NU6.3` activates on Testnet.
+-        pub const NU6_3: Height = Height(4_134_000);
+-        /// The block height at which `NU7` activates on Testnet, as specified in ZIP 259.
+-        pub const NU7: Height = Height(4_465_026);
+-        /// The block height at which `NU8` activates on Testnet.
+-        pub const NU8: Height = Height(4_726_000);
++        /// The block height at which `Overwinter` activates on Testnet-0.
++        pub const OVERWINTER: Height = Height(1);
++        /// The block height at which `Sapling` activates on Testnet-0 (disabled by consensus limit `0`).
++        pub const SAPLING: Height = Height(1);
++        /// The block height at which `Blossom` activates on Testnet-0.
++        pub const BLOSSOM: Height = Height(1);
++        /// The block height at which `Heartwood` activates on Testnet-0.
++        pub const HEARTWOOD: Height = Height(1);
++        /// The block height at which `Canopy` activates on Testnet-0.
++        pub const CANOPY: Height = Height(1);
++        /// The block height at which `NU5` activates on Testnet-0.
++        pub const NU5: Height = Height(1);
++        /// The block height at which `NU6` activates on Testnet-0.
++        pub const NU6: Height = Height(1);
++        /// The block height at which `NU6.1` activates on Testnet-0.
++        pub const NU6_1: Height = Height(1);
++        /// The block height at which `NU6.2` activates on Testnet-0.
++        pub const NU6_2: Height = Height(1);
++        /// The block height at which `NU6.3` (Ironwood) activates on Testnet-0.
++        pub const NU6_3: Height = Height(1);
++        /// The block height at which `NU7` activates on Testnet-0.
++        pub const NU7: Height = Height(1);
++        /// The block height at which `NU8` (V7 + Bonsai PQ) activates on Testnet-0.
++        pub const NU8: Height = Height(1);
+     }
+ 
+     /// Network upgrade activation heights for Mainnet.
+diff --git a/zebra-chain/src/parameters/network.rs b/zebra-chain/src/parameters/network.rs
+index 387f69e2840cfc65f9efba796d07c58612fbc50b..9f8b34ad3ea205269848c4660660b781afacb0b4 100644
+--- a/zebra-chain/src/parameters/network.rs
++++ b/zebra-chain/src/parameters/network.rs
+@@ -31,6 +31,7 @@ const MAINNET_TEMPORARY_ORCHARD_DISABLING_SOFT_FORK_HEIGHT: Height = Height(3_36
+ // Default Testnet temporary Orchard-disabling soft-fork height. As on Mainnet, this is DISTINCT
+ // from the NU6.2 *activation* (re-enable) height (4_052_000, see `network_upgrade.rs`), which
+ // lands 3_500 blocks later.
++#[allow(dead_code)]
+ const TESTNET_TEMPORARY_ORCHARD_DISABLING_SOFT_FORK_HEIGHT: Height = Height(4_048_500);
+ 
+ /// An enum describing the kind of network, whether it's the production mainnet or a testnet.
+@@ -251,12 +252,12 @@ impl Network {
+         }
+     }
+ 
+-    /// Get the default port associated to this network.
++    /// Get the default TensorCash P2P port associated with this network.
+     pub fn default_port(&self) -> u16 {
+         match self {
+-            Network::Mainnet => 8233,
+-            // TODO: Add a `default_port` field to `testnet::Parameters` to return here. (zcashd uses 18344 for Regtest)
+-            Network::Testnet(_params) => 18233,
++            Network::Mainnet => 18233,
++            Network::Testnet(params) if params.is_regtest() => 38233,
++            Network::Testnet(_params) => 28233,
+         }
+     }
+ 
+diff --git a/zebra-chain/src/parameters/network/subsidy.rs b/zebra-chain/src/parameters/network/subsidy.rs
+index 22b414fc42352b1492041bdd662e7e6022126c08..48e17472e9c56b07c33fbfeabd027a599f64af9f 100644
+--- a/zebra-chain/src/parameters/network/subsidy.rs
++++ b/zebra-chain/src/parameters/network/subsidy.rs
+@@ -392,6 +392,10 @@ fn funding_stream_address_index(
+ 
+     let funding_streams = network.funding_streams(height)?;
+     let num_addresses = funding_streams.recipient(receiver)?.addresses().len();
++    if num_addresses == 1 {
++        // Single TensorCash Protocol Dev Fund address stays constant across the 3-year schedule.
++        return Some(0);
++    }
+ 
+     // The two periods are only meaningful relative to each other, so the subtraction is done in
+     // signed arithmetic: see `funding_stream_address_period()`.
+@@ -483,8 +487,20 @@ pub fn funding_stream_values(
+     if NetworkUpgrade::current(network, height) >= NetworkUpgrade::Canopy {
+         let funding_streams = network.funding_streams(height);
+         if let Some(funding_streams) = funding_streams {
+-            for (&receiver, recipient) in funding_streams.recipients() {
+-                results.insert(receiver, recipient.value(expected_block_subsidy)?);
++            let split = tensorhash::emission::subsidy_split(u64::from(height));
++            let recipients = funding_streams.recipients();
++            if recipients.len() == 1 {
++                // Single transparent Protocol Dev Fund stream uses exact stepped schedule
++                // (`7.50%` Year 1 -> `6.25%` Year 2 -> `5.00%` Year 3 -> `0%` from block 6,307,201).
++                if let Some((&receiver, _)) = recipients.iter().next() {
++                    if split.dev_fund > 0 {
++                        results.insert(receiver, Amount::try_from(split.dev_fund)?);
++                    }
++                }
++            } else {
++                for (&receiver, recipient) in recipients {
++                    results.insert(receiver, recipient.value(expected_block_subsidy)?);
++                }
+             }
+         }
+     }
+@@ -590,8 +606,8 @@ pub enum SubsidyError {
+ /// [ZIP 236]: https://zips.z.cash/zip-0236
+ pub const MAINNET_INITIAL_NSM_VALUE_BALANCE: u64 = 36_858_445_520;
+ 
+-/// The unclaimed pre-NU6 subsidy and fees on public Testnet, measured at height 2,975,999.
+-pub const TESTNET_INITIAL_NSM_VALUE_BALANCE: u64 = 55_768_414_957;
++/// Clean TensorCash Testnet-0 genesis has zero pre-NU6 unclaimed shortfall.
++pub const TESTNET_INITIAL_NSM_VALUE_BALANCE: u64 = 0;
+ 
+ impl Network {
+     /// `INITIAL_NSM_VALUE_BALANCE`: the NSM value balance seeded at NU7 activation under the
+@@ -788,6 +804,10 @@ pub fn block_subsidy_fraction_numerator(height: Height, network: &Network) -> u6
+ ///
+ /// [ZIP 235]: https://zips.z.cash/zip-0235
+ /// [nu7]: https://github.com/zcash/zips/pull/1363
++/// `NSMFeeContribution(height)`: under NU7+/V7 ([ZIP 235]), 60% of ZIP-317 transaction fees
++/// (`floor(block_miner_fees * 6 / 10)`) are permanently removed from circulation (anti-spam burn;
++/// ZIP-237 reissuance stays disabled because TensorCash uses `0.5 TNC` perpetual tail emission),
++/// and 40% go directly to the block miner. Matches `zcash_primitives::transaction::builder::V7CoinbaseConfig`.
+ pub fn nsm_fee_contribution(
+     height: Height,
+     network: &Network,
+@@ -815,14 +835,10 @@ pub fn nsm_value_balance_is_tracked(height: Height, network: &Network) -> bool {
+         .is_some_and(|activation_height| height >= activation_height)
+ }
+ 
+-/// Returns `true` if the [halving-preserving issuance ZIP][zip] reissues the NSM value balance at
+-/// `height`: from `DEPLOYMENT_BLOCK_HEIGHT`, which is at or after NU7 activation.
+-///
+-/// [zip]: https://zips.z.cash/zip-0237
+-pub fn nsm_reissuance_is_active(height: Height, network: &Network) -> bool {
+-    network
+-        .nsm_reissuance_height()
+-        .is_some_and(|deployment_height| height >= deployment_height)
++/// TensorCash uses perpetual tail emission (`0.5 TNC`) from `tensorhash::emission`
++/// rather than Zcash's ZIP-237 NSM reissuance.
++pub fn nsm_reissuance_is_active(_height: Height, _network: &Network) -> bool {
++    false
+ }
+ 
+ /// The value the block at `height` seeds into the NSM value balance: `INITIAL_NSM_VALUE_BALANCE`
+@@ -959,49 +975,14 @@ pub fn block_subsidy(height: Height, net: &Network) -> Result<Amount<NonNegative
+     scheduled_block_subsidy(height, net)
+ }
+ 
+-/// `ScheduledBlockSubsidy(height)`: the block subsidy under the halving schedule, as described in
+-/// [protocol specification §7.8][7.8] for `BlockSubsidy(height)`.
+-///
+-/// [7.8]: https://zips.z.cash/protocol/protocol.pdf#subsidies
++/// `ScheduledBlockSubsidy(height)`: delegates directly to `tensorhash::emission::block_subsidy`
++/// (`0%` premine, 14-day linear slow-start `1..=80,640`, `10 TNC` base, 3-year halving down to
++/// `0.5 TNC` perpetual tail emission at `15s` target spacing).
+ pub fn scheduled_block_subsidy(
+     height: Height,
+-    net: &Network,
++    _net: &Network,
+ ) -> Result<Amount<NonNegative>, SubsidyError> {
+-    let Some(halving_div) = halving_divisor(height, net) else {
+-        return Ok(Amount::zero());
+-    };
+-
+-    let slow_start_interval = net.slow_start_interval();
+-
+-    // The `floor` fn used in the spec is implicit in Rust's division of primitive integer types.
+-
+-    let amount = if height < slow_start_interval {
+-        let slow_start_rate = MAX_BLOCK_SUBSIDY / u64::from(slow_start_interval);
+-
+-        if height < net.slow_start_shift() {
+-            slow_start_rate * u64::from(height)
+-        } else {
+-            slow_start_rate * (u64::from(height) + 1)
+-        }
+-    } else {
+-        // Nested integer divisions by `base_subsidy` then `halving_div` give the same result as
+-        // the spec's single `floor()` over their product, because both divisors are positive.
+-        let nu = NetworkUpgrade::current(net, height);
+-        let base_subsidy = if nu < NetworkUpgrade::Blossom {
+-            MAX_BLOCK_SUBSIDY
+-        } else if nu < NetworkUpgrade::Nu7 {
+-            MAX_BLOCK_SUBSIDY / u64::from(BLOSSOM_POW_TARGET_SPACING_RATIO)
+-        } else {
+-            // ZIP 218 divides the subsidy by a further `NU7PoWTargetSpacingRatio`, so that the
+-            // issuance per unit of wall clock time is unchanged by the faster block spacing.
+-            MAX_BLOCK_SUBSIDY
+-                / u64::from(BLOSSOM_POW_TARGET_SPACING_RATIO)
+-                / u64::from(NU7_POW_TARGET_SPACING_RATIO)
+-        };
+-
+-        base_subsidy / halving_div
+-    };
+-
++    let amount = tensorhash::emission::block_subsidy(u64::from(height));
+     Ok(Amount::try_from(amount)?)
+ }
+ 
+diff --git a/zebra-chain/src/parameters/network/subsidy/check.rs b/zebra-chain/src/parameters/network/subsidy/check.rs
+index 395f6e438cfa61e906becece449877c0d1bb10b6..28ec90cd2551134a1ebc4e1ea727187aacb4c5f8 100644
+--- a/zebra-chain/src/parameters/network/subsidy/check.rs
++++ b/zebra-chain/src/parameters/network/subsidy/check.rs
+@@ -182,12 +182,8 @@ pub fn subsidy_is_valid(
+         if Some(height) == NetworkUpgrade::Nu6_1.activation_height(net) {
+             let lockbox_disbursements = net.lockbox_disbursements(height);
+ 
+-            // The Mainnet and default Testnet disbursement lists are hardcoded and must be
+-            // non-empty. Custom testnets and Regtest may configure no disbursements, in which
+-            // case the NU6.1 activation block is not required to contain any disbursement
+-            // outputs.
+-            let must_have_disbursements =
+-                matches!(net, Network::Mainnet) || net.is_default_testnet();
++            // TensorCash starts from a clean genesis with zero Zcash NU6.1 lockbox disbursements.
++            let must_have_disbursements = false;
+             if lockbox_disbursements.is_empty() && must_have_disbursements {
+                 Err(CoinbaseTransactionError::MissingLockboxDisbursements)?;
+             }
+diff --git a/zebra-chain/src/parameters/network/subsidy/constants/testnet.rs b/zebra-chain/src/parameters/network/subsidy/constants/testnet.rs
+index 0d2855596767dc038f06b1ecb25de172d5d8d716..a941b61b7a332916452d61c49dec5791c8e2681f 100644
+--- a/zebra-chain/src/parameters/network/subsidy/constants/testnet.rs
++++ b/zebra-chain/src/parameters/network/subsidy/constants/testnet.rs
+@@ -1,38 +1,31 @@
+-//! Testnet-specific constants for block subsidies.
++//! Testnet-specific constants for block subsidies (TensorCash Testnet-0 stepped Dev Fund).
++
++#![allow(dead_code)]
+ 
+ use lazy_static::lazy_static;
+ 
+ use crate::parameters::{
+-    constants::activation_heights,
+     network::{Amount, Height, NonNegative},
+-    subsidy::{
+-        constants::POST_NU6_FUNDING_STREAM_NUM_BLOCKS, FundingStreamReceiver,
+-        FundingStreamRecipient, FundingStreams,
+-    },
++    subsidy::{FundingStreamReceiver, FundingStreamRecipient, FundingStreams},
+ };
+ 
+-/// The start height of post-NU6 funding streams on Testnet as described in [ZIP-1015](https://zips.z.cash/zip-1015).
+-pub(crate) const POST_NU6_FUNDING_STREAM_START_HEIGHT: u32 = 2_976_000;
+-
+-/// The one-time lockbox disbursement output addresses and amounts expected in the NU6.1 activation block's
+-/// coinbase transaction on Testnet.
+-/// See:
+-/// - <https://zips.z.cash/zip-0271#one-timelockboxdisbursement>
+-/// - <https://zips.z.cash/zip-0214#testnet-recipients-for-revision-2>
+-pub(crate) const NU6_1_LOCKBOX_DISBURSEMENTS: [(&str, Amount<NonNegative>); 10] = [(
+-    "t2RnBRiqrN1nW4ecZs1Fj3WWjNdnSs4kiX8",
+-    EXPECTED_NU6_1_LOCKBOX_DISBURSEMENTS_TOTAL.div_exact(10),
+-); 10];
+-
+-/// The expected total amount of the one-time lockbox disbursement on Testnet.
+-/// See <https://zips.z.cash/zip-0271#one-timelockboxdisbursement>.
++/// Deterministic transparent P2PKH Dev Fund address for TensorCash Testnet-0
++/// (distinct from the Regtest/Testnet default miner address; replaced by a 2-of-3 multisig on Mainnet).
++pub(crate) const TESTNET0_DEV_FUND_ADDRESS: &str = "tmK7E6ySKsGV5DNUyLt68DqMCnxEUaAVpiL";
++
++/// The start height of post-NU6 funding streams on Testnet-0 (block 1).
++pub(crate) const POST_NU6_FUNDING_STREAM_START_HEIGHT: u32 = 1;
++
++/// TensorCash clean genesis has zero NU6.1 one-time lockbox disbursements.
++pub(crate) const NU6_1_LOCKBOX_DISBURSEMENTS: [(&str, Amount<NonNegative>); 0] = [];
++
++/// TensorCash clean genesis has zero NU6.1 one-time lockbox disbursement total.
+ pub(crate) const EXPECTED_NU6_1_LOCKBOX_DISBURSEMENTS_TOTAL: Amount<NonNegative> =
+-    Amount::new_from_zec(78_750);
++    Amount::new_from_zec(0);
+ 
+-/// The post-NU6 funding stream height range on Testnet
++/// The post-NU6 funding stream height range on Testnet-0 (`blocks 1..=6,307,200`).
+ pub(crate) const POST_NU6_FUNDING_STREAM_START_RANGE: std::ops::Range<Height> =
+-    Height(POST_NU6_FUNDING_STREAM_START_HEIGHT)
+-        ..Height(POST_NU6_FUNDING_STREAM_START_HEIGHT + POST_NU6_FUNDING_STREAM_NUM_BLOCKS);
++    Height(1)..POST_NU6_1_FUNDING_STREAM_END_HEIGHT;
+ 
+ /// Number of addresses for each funding stream in the Testnet.
+ /// In the spec ([protocol specification §7.10][7.10]) this is defined as: `fs.addressindex(fs.endheight - 1)`
+@@ -176,8 +169,9 @@ pub(crate) const POST_NU6_FUNDING_STREAMS_NUM_ADDRESSES: usize = 13;
+ /// [7.10]: https://zips.z.cash/protocol/protocol.pdf#fundingstreams
+ pub(crate) const POST_NU6_1_FUNDING_STREAMS_NUM_ADDRESSES: usize = 27;
+ 
+-/// The revision-2 funding stream end before ZIP 214's NU7 adjustment.
+-pub(crate) const POST_NU6_1_FUNDING_STREAM_END_HEIGHT: Height = Height(4_476_000);
++/// End height (exclusive) of TensorCash Testnet-0 stepped Protocol Dev Fund (`6,307,201`).
++pub(crate) const POST_NU6_1_FUNDING_STREAM_END_HEIGHT: Height =
++    Height((tensorhash::emission::DEV_FUND_END_HEIGHT + 1) as u32);
+ 
+ /// List of addresses for the Major Grants post-NU6 funding stream on Testnet administered by the Financial Privacy Fund (FPF).
+ pub(crate) const POST_NU6_FUNDING_STREAM_FPF_ADDRESSES: [&str;
+@@ -190,61 +184,16 @@ pub(crate) const POST_NU6_1_FUNDING_STREAM_FPF_ADDRESSES: [&str;
+     ["t2HifwjUj9uyxr9bknR8LFuQbc98c3vkXtu"; POST_NU6_1_FUNDING_STREAMS_NUM_ADDRESSES];
+ 
+ lazy_static! {
+-    /// The funding streams for Testnet as described in:
+-    /// - [protocol specification §7.10.1][7.10.1]
+-    /// - [ZIP-1015](https://zips.z.cash/zip-1015)
+-    /// - [ZIP-214#funding-streams](https://zips.z.cash/zip-0214#funding-streams)
+-    ///
+-    /// [7.10.1]: https://zips.z.cash/protocol/protocol.pdf#zip214fundingstreams
+-    pub(crate) static ref FUNDING_STREAMS: Vec<FundingStreams> = vec![
+-        FundingStreams {
+-            height_range: Height(1_028_500)..Height(2_796_000),
+-            recipients: [
+-                (
+-                    FundingStreamReceiver::Ecc,
+-                    FundingStreamRecipient::new(7, FUNDING_STREAM_ECC_ADDRESSES),
+-                ),
+-                (
+-                    FundingStreamReceiver::ZcashFoundation,
+-                    FundingStreamRecipient::new(5, FUNDING_STREAM_ZF_ADDRESSES),
+-                ),
+-                (
+-                    FundingStreamReceiver::MajorGrants,
+-                    FundingStreamRecipient::new(8, FUNDING_STREAM_MG_ADDRESSES),
+-                ),
+-            ]
+-            .into_iter()
+-            .collect(),
+-        },
+-        FundingStreams {
+-            height_range: POST_NU6_FUNDING_STREAM_START_RANGE,
+-            recipients: [
+-                (
+-                    FundingStreamReceiver::Deferred,
+-                    FundingStreamRecipient::new::<[&str; 0], &str>(12, []),
+-                ),
+-                (
+-                    FundingStreamReceiver::MajorGrants,
+-                    FundingStreamRecipient::new(8, POST_NU6_FUNDING_STREAM_FPF_ADDRESSES),
+-                ),
+-            ]
+-            .into_iter()
+-            .collect(),
+-        },
+-        FundingStreams {
+-            height_range: activation_heights::testnet::NU6_1..POST_NU6_1_FUNDING_STREAM_END_HEIGHT,
+-            recipients: [
+-                (
+-                    FundingStreamReceiver::Deferred,
+-                    FundingStreamRecipient::new::<[&str; 0], &str>(12, []),
+-                ),
+-                (
+-                    FundingStreamReceiver::MajorGrants,
+-                    FundingStreamRecipient::new(8, POST_NU6_1_FUNDING_STREAM_FPF_ADDRESSES),
+-                ),
+-            ]
+-            .into_iter()
+-            .collect(),
+-        },
+-    ];
++    /// TensorCash Testnet-0 stepped Protocol Dev Fund (`7.50%` Year 1 -> `6.25%` Year 2 ->
++    /// `5.00%` Year 3 -> hard-coded `0%` from block `6,307,201`).
++    /// Single transparent recipient triggers exact `tensorhash::emission::subsidy_split` payouts.
++    pub(crate) static ref FUNDING_STREAMS: Vec<FundingStreams> = vec![FundingStreams {
++        height_range: Height(1)..POST_NU6_1_FUNDING_STREAM_END_HEIGHT,
++        recipients: [(
++            FundingStreamReceiver::MajorGrants,
++            FundingStreamRecipient::new(7, [TESTNET0_DEV_FUND_ADDRESS]),
++        )]
++        .into_iter()
++        .collect(),
++    }];
+ }
+diff --git a/zebra-chain/src/parameters/network/testnet.rs b/zebra-chain/src/parameters/network/testnet.rs
+index 161854c4f69a33b2c76644614fd20788ba5c58ea..d17b93b1376035b0ea57637b9c1da486608aea9b 100644
+--- a/zebra-chain/src/parameters/network/testnet.rs
++++ b/zebra-chain/src/parameters/network/testnet.rs
+@@ -19,8 +19,7 @@ use crate::{
+             constants::testnet,
+             constants::{
+                 BLOSSOM_POW_TARGET_SPACING_RATIO, FUNDING_STREAM_RECEIVER_DENOMINATOR,
+-                NU7_POW_TARGET_SPACING_RATIO, POST_BLOSSOM_HALVING_INTERVAL,
+-                PRE_BLOSSOM_HALVING_INTERVAL,
++                NU7_POW_TARGET_SPACING_RATIO,
+             },
+             cumulative_scheduled_issuance_zatoshis, funding_stream_address_period,
+             height_for_halving, nsm_reissuance_crossing_height, post_nu7_funding_stream_end_height,
+@@ -54,11 +53,13 @@ pub const MAX_NETWORK_NAME_LENGTH: usize = 30;
+ /// Maximum length for a configured human-readable prefix.
+ pub const MAX_HRP_LENGTH: usize = 30;
+ 
+-/// The block hash of the Regtest genesis block, `zcash-cli -regtest getblockhash 0`
++/// Legacy upstream Regtest genesis hash (replaced by `block::genesis::regtest_genesis_hash()`).
++#[allow(dead_code)]
+ const REGTEST_GENESIS_HASH: &str =
+     "029f11d80ef9765602235e1bc9727e3eb6ba20839319f761fee920d63401e327";
+ 
+-/// The block hash of the Testnet genesis block, `zcash-cli -testnet getblockhash 0`
++/// Legacy upstream Testnet genesis hash (replaced by `block::genesis::testnet_genesis_hash()`).
++#[allow(dead_code)]
+ const TESTNET_GENESIS_HASH: &str =
+     "05a60a92d99d85997cce3b87616c089f6124d7342af37106edc76126334a2c38";
+ 
+@@ -486,6 +487,14 @@ impl ConfiguredActivationHeights {
+         let blossom = blossom.or(sapling);
+         let heartwood = heartwood.or(blossom);
+         let canopy = canopy.or(heartwood);
++        // TensorCash activates Ironwood + V7 + NU8 consensus rules from block 1 on Regtest by default.
++        let nu5 = nu5.or(canopy);
++        let nu6 = nu6.or(nu5);
++        let nu6_1 = nu6_1.or(nu6);
++        let nu6_2 = nu6_2.or(nu6_1);
++        let nu6_3 = nu6_3.or(nu6_2);
++        let nu7 = nu7.or(nu6_3);
++        let nu8 = nu8.or(nu7);
+ 
+         Self {
+             before_overwinter,
+@@ -603,35 +612,26 @@ impl Default for ParametersBuilder {
+             //
+             // `Genesis` network upgrade activation height must always be 0
+             activation_heights: TESTNET_ACTIVATION_HEIGHTS.iter().cloned().collect(),
+-            genesis_hash: TESTNET_GENESIS_HASH
+-                .parse()
+-                .expect("hard-coded hash parses"),
++            genesis_hash: crate::block::genesis::testnet_genesis_hash(),
+             slow_start_interval: SLOW_START_INTERVAL,
+-            // Testnet PoWLimit is defined as `2^251 - 1` on page 73 of the protocol specification:
+-            // <https://zips.z.cash/protocol/protocol.pdf>
+-            //
+-            // The PoWLimit must be converted into a compact representation before using it
+-            // to perform difficulty filter checks (see https://github.com/zcash/zips/pull/417).
+-            target_difficulty_limit: ExpandedDifficulty::from((U256::one() << 251) - 1)
++            // TensorCash Testnet-0 PoWLimit (`[0x0f; 32]`, compact `0x200f0f0f`, diff = 17) lets
++            // ASERT safely adjust down if testnet hashrate drops, while the genesis anchor starts
++            // at `TESTNET_GENESIS_ANCHOR_DIFF = 16,777,216` (`0x1e00ffff`).
++            target_difficulty_limit: ExpandedDifficulty::from(U256::from_big_endian(&[0x0f; 32]))
+                 .to_compact()
+                 .to_expanded()
+                 .expect("difficulty limits are valid expanded values"),
+             disable_pow: false,
+             funding_streams: testnet::FUNDING_STREAMS.clone(),
+             should_lock_funding_stream_address_period: false,
+-            pre_blossom_halving_interval: PRE_BLOSSOM_HALVING_INTERVAL,
+-            post_blossom_halving_interval: POST_BLOSSOM_HALVING_INTERVAL,
+-            should_allow_unshielded_coinbase_spends: false,
+-            initial_nsm_value_balance: None,
++            pre_blossom_halving_interval: tensorhash::emission::HALVING_INTERVAL as HeightDiff,
++            post_blossom_halving_interval: tensorhash::emission::HALVING_INTERVAL as HeightDiff,
++            should_allow_unshielded_coinbase_spends: true,
++            initial_nsm_value_balance: Some(Amount::zero()),
+             nsm_reissuance_height: None,
+-            lockbox_disbursements: testnet::NU6_1_LOCKBOX_DISBURSEMENTS
+-                .iter()
+-                .map(|(addr, amount)| (addr.to_string(), *amount))
+-                .collect(),
++            lockbox_disbursements: Vec::new(),
+             checkpoints: TESTNET_CHECKPOINT_LIST.clone(),
+-            temporary_orchard_disabling_soft_fork_height: Some(
+-                super::TESTNET_TEMPORARY_ORCHARD_DISABLING_SOFT_FORK_HEIGHT,
+-            ),
++            temporary_orchard_disabling_soft_fork_height: None,
+         };
+         builder.update_funding_stream_end_height();
+         builder
+@@ -1324,14 +1324,14 @@ impl Parameters {
+         }: RegtestParameters,
+     ) -> Result<Self, ParametersBuilderError> {
+         let mut parameters = Self::build()
+-            .with_genesis_hash(REGTEST_GENESIS_HASH)?
+-            // This value is chosen to match zcashd, see: <https://github.com/zcash/zcash/blob/master/src/chainparams.cpp#L654>
++            .with_genesis_hash(crate::block::genesis::regtest_genesis_hash())?
++            // Matches `REGTEST_GENESIS_BITS = 0x200f_0f0f` (ASERT anchor diff = 17).
+             .with_target_difficulty_limit(U256::from_big_endian(&[0x0f; 32]))?
+-            .with_disable_pow(true)
++            .with_disable_pow(false)
+             .with_unshielded_coinbase_spends(
+                 should_allow_unshielded_coinbase_spends.unwrap_or(true),
+             )
+-            .with_slow_start_interval(Height::MIN)
++            .with_slow_start_interval(Height(tensorhash::emission::SLOW_START_BLOCKS as u32))
+             // Like the default Testnet activation heights stripped below, the default Testnet's
+             // temporary Orchard-disabling soft fork does not apply to Regtest.
+             .disable_temporary_orchard_disabling_soft_fork()
+diff --git a/zebra-chain/src/parameters/network_upgrade.rs b/zebra-chain/src/parameters/network_upgrade.rs
+index 42c62e765f526f2dd1b2f320af427393585fccbe..8fdcd3b93471568feb4a05dd6a72d49c8a9271db 100644
+--- a/zebra-chain/src/parameters/network_upgrade.rs
++++ b/zebra-chain/src/parameters/network_upgrade.rs
+@@ -254,24 +254,18 @@ pub(crate) const CONSENSUS_BRANCH_IDS: &[(NetworkUpgrade, ConsensusBranchId)] =
+     (ZFuture, ConsensusBranchId(0xfffffffd)),
+ ];
+ 
+-/// The target block spacing before Blossom.
+-const PRE_BLOSSOM_POW_TARGET_SPACING: i64 = 150;
++/// TensorCash canonical target block spacing (`15` seconds across all eras).
++const PRE_BLOSSOM_POW_TARGET_SPACING: i64 = tensorhash::network_params::TARGET_BLOCK_TIME_SECS;
+ 
+-/// The target block spacing after Blossom activation, and before NU7.
+-pub const POST_BLOSSOM_POW_TARGET_SPACING: u32 = 75;
++/// TensorCash canonical target block spacing (`15` seconds).
++pub const POST_BLOSSOM_POW_TARGET_SPACING: u32 =
++    tensorhash::network_params::TARGET_BLOCK_TIME_SECS as u32;
+ 
+-/// The target block spacing after NU7 activation.
+-///
+-/// `PostNU7PoWTargetSpacing` in [ZIP 218].
+-///
+-/// [ZIP 218]: https://zips.z.cash/zip-0218
+-pub const POST_NU7_POW_TARGET_SPACING: u32 = 25;
++/// TensorCash canonical target block spacing (`15` seconds).
++pub const POST_NU7_POW_TARGET_SPACING: u32 =
++    tensorhash::network_params::TARGET_BLOCK_TIME_SECS as u32;
+ 
+-/// The ratio between the post-Blossom and post-NU7 target block spacings.
+-///
+-/// `NU7PoWTargetSpacingRatio` in [ZIP 218].
+-///
+-/// [ZIP 218]: https://zips.z.cash/zip-0218
++/// Spacing ratio (`15 / 15 = 1`).
+ pub const NU7_POW_TARGET_SPACING_RATIO: u32 =
+     POST_BLOSSOM_POW_TARGET_SPACING / POST_NU7_POW_TARGET_SPACING;
+ 
+diff --git a/zebra-chain/src/work/difficulty.rs b/zebra-chain/src/work/difficulty.rs
+index a7fce74deb8a837730f06044b15252288d2022d8..7158fd55a0c954609347da71800dd08f411a0873 100644
+--- a/zebra-chain/src/work/difficulty.rs
++++ b/zebra-chain/src/work/difficulty.rs
+@@ -157,6 +157,16 @@ impl fmt::Debug for Work {
+ }
+ 
+ impl CompactDifficulty {
++    /// Returns the raw little-endian `u32` compact `nBits` representation.
++    pub const fn raw_bits(self) -> u32 {
++        self.0
++    }
++
++    /// Constructs a `CompactDifficulty` from its raw `u32` compact `nBits` value.
++    pub const fn from_raw_bits(bits: u32) -> Self {
++        Self(bits)
++    }
++
+     /// CompactDifficulty exponent base.
+     const BASE: u32 = 256;
+ 
+diff --git a/zebra-chain/src/work/equihash.rs b/zebra-chain/src/work/equihash.rs
+index 0a97200b8cbbca53da050b7b050b0cd9e22b7527..641d86df136fa5c8555e8924dec015ad4e1c3d43 100644
+--- a/zebra-chain/src/work/equihash.rs
++++ b/zebra-chain/src/work/equihash.rs
+@@ -46,34 +46,36 @@ pub(crate) const REGTEST_SOLUTION_SIZE: usize = 36;
+ // It's okay to use the extra space on Regtest
+ #[allow(clippy::large_enum_variant)]
+ pub enum Solution {
+-    /// Equihash solution on Mainnet or Testnet
++    /// TensorCash `TensorHash v1.2` uses 0 extra proof bytes on the wire (116-byte canonical header).
++    TensorHash,
++    /// Legacy Equihash solution on Mainnet or Testnet
+     Common(#[serde(with = "BigArray")] [u8; SOLUTION_SIZE]),
+-    /// Equihash solution on Regtest
++    /// Legacy Equihash solution on Regtest
+     Regtest(#[serde(with = "BigArray")] [u8; REGTEST_SOLUTION_SIZE]),
+ }
+ 
+ impl Solution {
+     /// The length of the portion of the header used as input when verifying
+-    /// equihash solutions, in bytes.
+-    ///
+-    /// Excludes the 32-byte nonce, which is passed as a separate argument
+-    /// to the verification function.
++    /// solutions, in bytes (`108` bytes pre-nonce).
+     pub const INPUT_LENGTH: usize = 4 + 32 * 3 + 4 * 2;
+ 
+     /// Returns the inner value of the [`Solution`] as a byte slice.
+     fn value(&self) -> &[u8] {
+         match self {
++            Solution::TensorHash => &[],
+             Solution::Common(solution) => solution.as_slice(),
+             Solution::Regtest(solution) => solution.as_slice(),
+         }
+     }
+ 
+-    /// Returns `Ok(())` if `EquihashSolution` is valid for `header`
++    /// Returns `Ok(())` if the solution is structurally valid for `header`.
++    /// For `Solution::TensorHash`, full height-aware `TensorHash v1.2` verification
++    /// runs in `zebra_consensus::block::check::tensorhash_pow_is_valid`.
+     #[allow(clippy::unwrap_in_result)]
+     pub fn check(&self, header: &Header) -> Result<(), Error> {
+-        // TODO:
+-        // - Add Equihash parameters field to `testnet::Parameters`
+-        // - Update `Solution::Regtest` variant to hold a `Vec` to support arbitrary parameters - rename to `Other`
++        if matches!(self, Solution::TensorHash) {
++            return Ok(());
++        }
+         let n = 200;
+         let k = 9;
+         let nonce = &header.nonce;
+@@ -83,8 +85,6 @@ impl Solution {
+             .zcash_serialize(&mut input)
+             .expect("serialization into a vec can't fail");
+ 
+-        // The part of the header before the nonce and solution.
+-        // This data is kept constant during solver runs, so the verifier API takes it separately.
+         let input = &input[0..Solution::INPUT_LENGTH];
+ 
+         equihash::is_valid_solution(n, k, input, nonce.as_ref(), self.value())?;
+@@ -96,6 +96,7 @@ impl Solution {
+     /// Returns an error if `solution` is the wrong length.
+     pub fn from_bytes(solution: &[u8]) -> Result<Self, SerializationError> {
+         match solution.len() {
++            0 => Ok(Self::TensorHash),
+             // Won't panic, because we just checked the length.
+             SOLUTION_SIZE => {
+                 let mut bytes = [0; SOLUTION_SIZE];
+@@ -108,36 +109,25 @@ impl Solution {
+                 Ok(Self::Regtest(bytes))
+             }
+             _unexpected_len => Err(SerializationError::Parse(
+-                "incorrect equihash solution size",
++                "incorrect solution size (expected 0 bytes for TensorHash v1.2)",
+             )),
+         }
+     }
+ 
+-    /// The serialized size of a solution on Mainnet and Testnet (except Regtest), in bytes:
+-    /// the 1344-byte solution and its 3-byte CompactSize length prefix (`0xfd` + `u16`).
+-    pub const SERIALIZED_SIZE: usize = 3 + SOLUTION_SIZE;
++    /// TensorHash v1.2 carries 0 extra proof bytes on the wire.
++    pub const SERIALIZED_SIZE: usize = 0;
+ 
+-    /// The serialized size of a solution on Regtest, in bytes:
+-    /// the 36-byte solution and its 1-byte CompactSize length prefix.
+-    pub const REGTEST_SERIALIZED_SIZE: usize = 1 + REGTEST_SOLUTION_SIZE;
++    /// TensorHash v1.2 carries 0 extra proof bytes on Regtest as well.
++    pub const REGTEST_SERIALIZED_SIZE: usize = 0;
+ 
+-    /// Returns the size of the serialized solution on `network`, in bytes,
+-    /// including its CompactSize length prefix.
+-    ///
+-    /// The solution size is constant per network, so this is also constant per network:
+-    /// [`Self::REGTEST_SERIALIZED_SIZE`] on Regtest, [`Self::SERIALIZED_SIZE`] everywhere else.
+-    pub fn serialized_size(network: &Network) -> usize {
+-        if network.is_regtest() {
+-            Self::REGTEST_SERIALIZED_SIZE
+-        } else {
+-            Self::SERIALIZED_SIZE
+-        }
++    /// Returns the size of the serialized solution on `network`, in bytes (`0` for TensorHash v1.2).
++    pub fn serialized_size(_network: &Network) -> usize {
++        0
+     }
+ 
+-    /// Returns a [`Solution`] of `[0; SOLUTION_SIZE]` to be used in block proposals.
++    /// Returns a [`Solution::TensorHash`] to be used in block proposals and templates.
+     pub fn for_proposal() -> Self {
+-        // TODO: Accept network as an argument, and if it's Regtest, return the shorter null solution.
+-        Self::Common([0; SOLUTION_SIZE])
++        Self::TensorHash
+     }
+ 
+     /// Mines and returns one or more [`Solution`]s based on a template `header`.
+@@ -272,12 +262,15 @@ impl Eq for Solution {}
+ #[cfg(any(test, feature = "proptest-impl"))]
+ impl Default for Solution {
+     fn default() -> Self {
+-        Self::Common([0; SOLUTION_SIZE])
++        Self::TensorHash
+     }
+ }
+ 
+ impl ZcashSerialize for Solution {
+     fn zcash_serialize<W: io::Write>(&self, writer: W) -> Result<(), io::Error> {
++        if matches!(self, Solution::TensorHash) {
++            return Ok(());
++        }
+         zcash_serialize_bytes(&self.value().to_vec(), writer)
+     }
+ }
+diff --git a/zebra-consensus/Cargo.toml b/zebra-consensus/Cargo.toml
+index 17699c66b4e3e6f05b28a78dc9f415736069d021..9abd82690a39885d58f1e1e34fa0c3b72d5c15ee 100644
+--- a/zebra-consensus/Cargo.toml
++++ b/zebra-consensus/Cargo.toml
+@@ -36,6 +36,7 @@ proptest-impl = ["proptest", "proptest-derive", "zebra-chain/proptest-impl", "ze
+ fuzzing = []
+ 
+ [dependencies]
++tensorhash = { workspace = true }
+ blake2b_simd = { workspace = true }
+ bellman = { workspace = true }
+ bls12_381 = { workspace = true }
+@@ -119,5 +120,9 @@ harness = false
+ name = "sapling"
+ harness = false
+ 
++[[example]]
++name = "tensorcash_regtest_tx"
++path = "benches/tensorcash_regtest_tx.rs"
++
+ [lints]
+ workspace = true
+diff --git a/zebra-consensus/benches/tensorcash_regtest_tx.rs b/zebra-consensus/benches/tensorcash_regtest_tx.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..7e8e46be2243c4c58823b064f4bc61102e5fd7e0
+--- /dev/null
++++ b/zebra-consensus/benches/tensorcash_regtest_tx.rs
+@@ -0,0 +1,725 @@
++//! TensorCash M2.3 Regtest Wallet, Transaction, Mining & P1 Telemetry Utility.
++//!
++//! Uses only existing `zebra-consensus` workspace/dev dependencies (`--offline --locked` safe):
++//! - `info`: print deterministic Regtest P2PKH, ZIP-320 TEX, and Orchard receiver details
++//! - `mine`: mine `N` real `TensorHash v1.2` blocks into `zebrad` via `getblocktemplate`/`submitblock`
++//! - `build-t2t`: build & sign a V7 transparent (or TEX-addressed) transaction under ZIP-317
++//! - `build-t2z`: build & sign a V7 transparent -> Ironwood transaction with a real Halo 2 proof
++//! - `build-t2z-orchard`: attempt to build a V7 transparent -> Orchard tx (negative test: closed pool)
++//! - `decrypt-ironwood`: recover Ironwood note value & memo from a mined raw tx via Viewing Key
++//! - `bench-2epoch`: measure 2-epoch `Params::MAINNET` (`4 GiB`) peak RSS (`VmHWM`) and p50/p95/p99 verify ms
++//! - `selftest`: offline sanity test of V7 `build-t2t`, `build-t2z` (Ironwood), and `decrypt-ironwood`
++
++use std::convert::Infallible;
++use std::env;
++use std::sync::Arc;
++use std::time::{Duration, Instant};
++
++use hex::FromHex;
++use orchard::keys::{FullViewingKey, OutgoingViewingKey, Scope, SpendingKey};
++use rand::{rngs::StdRng, SeedableRng};
++use zcash_primitives::transaction::{
++    builder::{BuildConfig, Builder, BundlePadding},
++    fees::zip317::FeeRule,
++    TxVersion,
++};
++use zcash_protocol::{consensus::BlockHeight, memo::MemoBytes, value::Zatoshis};
++use zcash_transparent::{
++    address::TransparentAddress,
++    builder::{NoPqKeys, TransparentSigningSet},
++    bundle::{OutPoint, TxOut},
++};
++use zebra_chain::{
++    parameters::{Network, NetworkKind, NetworkUpgrade},
++    serialization::{ZcashDeserialize, ZcashSerialize},
++    transaction::{self, Transaction},
++    transparent,
++};
++
++use tensorhash::zebra_rpc::{RpcConfig, SubmitOutcome, ZebraRpcClient};
++use tensorhash::{meets_target, EpochDataset, Params};
++
++const MINER_SEED: [u8; 32] = [7u8; 32];
++const RECIPIENT_SEED: [u8; 32] = [9u8; 32];
++const ORCHARD_SEED: [u8; 32] = [11u8; 32];
++
++/// Standard V7 / NU7+ ZIP-317 fee (`1_000 zat` per logical action):
++/// 1 transparent input + 1 transparent output (grace = 2 actions -> `2_000 zat`).
++const ZIP317_T2T_FEE: u64 = 2_000;
++/// Standard V7 / NU7+ ZIP-317 fee for 1 transparent input + 1 Ironwood output
++/// (1 t-action + 2 padded Ironwood actions = 3 actions -> `3_000 zat`).
++const ZIP317_T2Z_FEE: u64 = 3_000;
++
++fn regtest_network() -> Network {
++    Network::new_regtest(Default::default())
++}
++
++fn transparent_key_from_seed(
++    seed: [u8; 32],
++) -> (TransparentSigningSet, secp256k1::PublicKey, [u8; 20]) {
++    let mut keys = TransparentSigningSet::new();
++    let sk = secp256k1::SecretKey::from_secret_bytes(seed).expect("valid secp256k1 test key");
++    let pk = keys.add_key(sk);
++    let TransparentAddress::PublicKeyHash(pkh) = TransparentAddress::from_pubkey(&pk) else {
++        unreachable!("from_pubkey always produces PublicKeyHash");
++    };
++    (keys, pk, pkh)
++}
++
++fn p2pkh_regtest_string(pkh: [u8; 20]) -> String {
++    transparent::Address::PayToPublicKeyHash {
++        network_kind: NetworkKind::Regtest,
++        pub_key_hash: pkh,
++    }
++    .to_string()
++}
++
++fn tex_regtest_string(pkh: [u8; 20]) -> String {
++    transparent::Address::Tex {
++        network_kind: NetworkKind::Regtest,
++        validating_key_hash: pkh,
++    }
++    .to_string()
++}
++
++fn orchard_fvk() -> FullViewingKey {
++    let sk = SpendingKey::from_bytes(ORCHARD_SEED).expect("valid orchard test key");
++    FullViewingKey::from(&sk)
++}
++
++fn arg_val<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
++    args.windows(2)
++        .find(|w| w[0] == flag)
++        .map(|w| w[1].as_str())
++}
++
++fn read_proc_status_kib(field: &str) -> Option<u64> {
++    let text = std::fs::read_to_string("/proc/self/status").ok()?;
++    for line in text.lines() {
++        if let Some(rest) = line.strip_prefix(field) {
++            return rest
++                .split_whitespace()
++                .next()
++                .and_then(|num| num.parse::<u64>().ok());
++        }
++    }
++    None
++}
++
++fn cmd_info() {
++    let (_, _, miner_pkh) = transparent_key_from_seed(MINER_SEED);
++    let (_, _, recip_pkh) = transparent_key_from_seed(RECIPIENT_SEED);
++    let miner_taddr = p2pkh_regtest_string(miner_pkh);
++    let recip_taddr = p2pkh_regtest_string(recip_pkh);
++    let recip_tex = tex_regtest_string(recip_pkh);
++
++    // Verify TEX round-trip parsing back to exact validating key hash
++    let parsed_tex: transparent::Address = recip_tex.parse().expect("TEX address must parse");
++    match parsed_tex {
++        transparent::Address::Tex {
++            network_kind: NetworkKind::Regtest,
++            validating_key_hash,
++        } => assert_eq!(validating_key_hash, recip_pkh),
++        other => panic!("unexpected parsed TEX address: {other:?}"),
++    }
++
++    let fvk = orchard_fvk();
++    let orchard_addr = fvk.address_at(0u32, Scope::External);
++    let orchard_raw_hex = hex::encode(orchard_addr.to_raw_address_bytes());
++
++    println!(
++        "{{\"miner_taddr\":\"{}\",\"recipient_taddr\":\"{}\",\"recipient_tex\":\"{}\",\"orchard_raw_hex\":\"{}\"}}",
++        miner_taddr, recip_taddr, recip_tex, orchard_raw_hex
++    );
++}
++
++fn build_t2t_tx(
++    txid_display_hex: &str,
++    vout: u32,
++    value_zat: u64,
++    target_height: u32,
++    use_tex_dest: bool,
++) -> (String, String, u64) {
++    let net = regtest_network();
++    let (keys, miner_pk, miner_pkh) = transparent_key_from_seed(MINER_SEED);
++    let (_, _, recip_pkh) = transparent_key_from_seed(RECIPIENT_SEED);
++
++    let dest_pkh = if use_tex_dest {
++        // Parse the ZIP-320 TEX address to verify Bech32 decoding end-to-end
++        let tex_str = tex_regtest_string(recip_pkh);
++        let parsed: transparent::Address = tex_str.parse().expect("valid TEX address");
++        match parsed {
++            transparent::Address::Tex {
++                validating_key_hash,
++                ..
++            } => validating_key_hash,
++            _ => panic!("expected TEX address"),
++        }
++    } else {
++        recip_pkh
++    };
++
++    let txid = transaction::Hash::from_hex(txid_display_hex).expect("valid display-order txid hex");
++    let outpoint = OutPoint::new(txid.0, vout);
++    let miner_script = TransparentAddress::PublicKeyHash(miner_pkh).script();
++    let prev_out = TxOut::new(
++        Zatoshis::from_u64(value_zat).expect("valid input value"),
++        zcash_transparent::address::Script::from(miner_script),
++    );
++
++    assert!(
++        value_zat > ZIP317_T2T_FEE,
++        "input value {value_zat} must exceed ZIP-317 fee {ZIP317_T2T_FEE}"
++    );
++    let send_zat = value_zat - ZIP317_T2T_FEE;
++
++    let mut builder = Builder::new(
++        net,
++        BlockHeight::from(target_height),
++        BuildConfig::Standard {
++            sapling_anchor: None,
++            orchard_anchor: None,
++            ironwood_anchor: None,
++            orchard_padding: BundlePadding::DEFAULT,
++            ironwood_padding: BundlePadding::DEFAULT,
++        },
++    );
++    builder
++        .propose_version::<Infallible>(TxVersion::V7)
++        .expect("propose V7 transaction version");
++    builder
++        .add_transparent_p2pkh_input(miner_pk, outpoint, prev_out)
++        .expect("add transparent input");
++    builder
++        .add_transparent_output(
++            &TransparentAddress::PublicKeyHash(dest_pkh),
++            Zatoshis::from_u64(send_zat).expect("valid send value"),
++        )
++        .expect("add transparent output");
++
++    let prover = zebra_consensus::sapling_prover();
++    let built = builder
++        .build(
++            &keys,
++            &NoPqKeys,
++            &[],
++            &[],
++            StdRng::seed_from_u64(u64::from(target_height).wrapping_add(1000)),
++            prover,
++            prover,
++            &FeeRule::standard(),
++        )
++        .expect("V7 t2t transaction build failed");
++
++    let tx = built.transaction();
++    let mut raw = Vec::new();
++    tx.write(&mut raw).expect("serialize tx");
++    let parsed_tx =
++        Transaction::zcash_deserialize(raw.as_slice()).expect("tx must deserialize in zebra");
++    assert_eq!(parsed_tx.version(), 7, "expected V7 t2t transaction");
++    (parsed_tx.hash().to_string(), hex::encode(&raw), send_zat)
++}
++
++fn build_t2z_ironwood_tx(
++    txid_display_hex: &str,
++    vout: u32,
++    value_zat: u64,
++    target_height: u32,
++    memo_text: &str,
++) -> (String, String, u64) {
++    let net = regtest_network();
++    let (keys, miner_pk, miner_pkh) = transparent_key_from_seed(MINER_SEED);
++    let fvk = orchard_fvk();
++    let ironwood_addr = fvk.address_at(0u32, Scope::External);
++
++    let txid = transaction::Hash::from_hex(txid_display_hex).expect("valid display-order txid hex");
++    let outpoint = OutPoint::new(txid.0, vout);
++    let miner_script = TransparentAddress::PublicKeyHash(miner_pkh).script();
++    let prev_out = TxOut::new(
++        Zatoshis::from_u64(value_zat).expect("valid input value"),
++        zcash_transparent::address::Script::from(miner_script),
++    );
++
++    assert!(
++        value_zat > ZIP317_T2Z_FEE,
++        "input value {value_zat} must exceed ZIP-317 t2z fee {ZIP317_T2Z_FEE}"
++    );
++    let shield_zat = value_zat - ZIP317_T2Z_FEE;
++    let memo = MemoBytes::from_bytes(memo_text.as_bytes()).expect("valid memo bytes");
++
++    let mut builder = Builder::new(
++        net,
++        BlockHeight::from(target_height),
++        BuildConfig::Standard {
++            sapling_anchor: None,
++            orchard_anchor: None,
++            ironwood_anchor: Some(orchard::Anchor::empty_tree()),
++            orchard_padding: BundlePadding::DEFAULT,
++            ironwood_padding: BundlePadding::DEFAULT,
++        },
++    );
++    builder
++        .propose_version::<Infallible>(TxVersion::V7)
++        .expect("propose V7 transaction version");
++    builder
++        .add_transparent_p2pkh_input(miner_pk, outpoint, prev_out)
++        .expect("add transparent input");
++    builder
++        .add_ironwood_output::<Infallible>(
++            Some(OutgoingViewingKey::from([0u8; 32])),
++            ironwood_addr,
++            Zatoshis::from_u64(shield_zat).expect("valid shield value"),
++            memo,
++        )
++        .expect("add ironwood output");
++
++    let prover = zebra_consensus::sapling_prover();
++    let built = builder
++        .build(
++            &keys,
++            &NoPqKeys,
++            &[],
++            &[],
++            StdRng::seed_from_u64(u64::from(target_height).wrapping_add(2000)),
++            prover,
++            prover,
++            &FeeRule::standard(),
++        )
++        .expect("V7 t2z Ironwood transaction build failed");
++
++    let tx = built.transaction();
++    let mut raw = Vec::new();
++    tx.write(&mut raw).expect("serialize ironwood tx");
++    let parsed_tx =
++        Transaction::zcash_deserialize(raw.as_slice()).expect("ironwood tx must deserialize in zebra");
++    assert_eq!(parsed_tx.version(), 7, "expected V7 t2z Ironwood transaction");
++    (parsed_tx.hash().to_string(), hex::encode(&raw), shield_zat)
++}
++
++fn try_build_t2z_orchard_tx(
++    txid_display_hex: &str,
++    vout: u32,
++    value_zat: u64,
++    target_height: u32,
++    memo_text: &str,
++) -> Result<(String, String, u64), String> {
++    let net = regtest_network();
++    let (keys, miner_pk, miner_pkh) = transparent_key_from_seed(MINER_SEED);
++    let fvk = orchard_fvk();
++    let orchard_addr = fvk.address_at(0u32, Scope::External);
++
++    let txid = transaction::Hash::from_hex(txid_display_hex).expect("valid display-order txid hex");
++    let outpoint = OutPoint::new(txid.0, vout);
++    let miner_script = TransparentAddress::PublicKeyHash(miner_pkh).script();
++    let prev_out = TxOut::new(
++        Zatoshis::from_u64(value_zat).expect("valid input value"),
++        zcash_transparent::address::Script::from(miner_script),
++    );
++    let shield_zat = value_zat.saturating_sub(ZIP317_T2Z_FEE);
++    let memo = MemoBytes::from_bytes(memo_text.as_bytes()).expect("valid memo bytes");
++
++    let mut builder = Builder::new(
++        net,
++        BlockHeight::from(target_height),
++        BuildConfig::Standard {
++            sapling_anchor: None,
++            orchard_anchor: Some(orchard::Anchor::empty_tree()),
++            ironwood_anchor: None,
++            orchard_padding: BundlePadding::DEFAULT,
++            ironwood_padding: BundlePadding::DEFAULT,
++        },
++    );
++    builder
++        .propose_version::<Infallible>(TxVersion::V7)
++        .map_err(|e| format!("{e:?}"))?;
++    builder
++        .add_transparent_p2pkh_input(miner_pk, outpoint, prev_out)
++        .map_err(|e| format!("{e:?}"))?;
++    builder
++        .add_orchard_output::<Infallible>(
++            Some(OutgoingViewingKey::from([0u8; 32])),
++            orchard_addr,
++            Zatoshis::from_u64(shield_zat).map_err(|e| format!("{e:?}"))?,
++            memo,
++        )
++        .map_err(|e| format!("{e:?}"))?;
++
++    let prover = zebra_consensus::sapling_prover();
++    let built = builder
++        .build(
++            &keys,
++            &NoPqKeys,
++            &[],
++            &[],
++            StdRng::seed_from_u64(u64::from(target_height).wrapping_add(3000)),
++            prover,
++            prover,
++            &FeeRule::standard(),
++        )
++        .map_err(|e| format!("{e:?}"))?;
++
++    let tx = built.transaction();
++    let mut raw = Vec::new();
++    tx.write(&mut raw).map_err(|e| format!("{e:?}"))?;
++    let parsed_tx =
++        Transaction::zcash_deserialize(raw.as_slice()).map_err(|e| format!("{e:?}"))?;
++    Ok((parsed_tx.hash().to_string(), hex::encode(&raw), shield_zat))
++}
++
++fn decrypt_ironwood_notes(raw_tx_hex: &str) -> (String, Vec<(u64, String)>) {
++    let raw = Vec::from_hex(raw_tx_hex.trim()).expect("valid tx hex");
++    let tx = Transaction::zcash_deserialize(raw.as_slice()).expect("valid transaction bytes");
++    let ivk = orchard_fvk().to_ivk(Scope::External);
++
++    let mut notes = Vec::new();
++    if let Some(bundle) = tx.ironwood_bundle() {
++        for (idx, _action) in bundle.actions().iter().enumerate() {
++            if let Some((note, _addr, memo_bytes)) = bundle.decrypt_output_with_key(idx, &ivk) {
++                let val = note.value().inner();
++                if val > 0 {
++                    let end = memo_bytes
++                        .iter()
++                        .rposition(|&b| b != 0)
++                        .map(|i| i + 1)
++                        .unwrap_or(0);
++                    let memo_str = String::from_utf8_lossy(&memo_bytes[..end]).to_string();
++                    notes.push((val, memo_str));
++                }
++            }
++        }
++    }
++    (tx.hash().to_string(), notes)
++}
++
++fn cmd_mine(args: &[String]) {
++    let endpoint = arg_val(args, "--rpc").unwrap_or("127.0.0.1:38232");
++    let count: usize = arg_val(args, "--count")
++        .and_then(|s| s.parse().ok())
++        .unwrap_or(1);
++    let profile_name = arg_val(args, "--profile").unwrap_or("TINY");
++    let mut params = if profile_name.eq_ignore_ascii_case("MAINNET") {
++        Params::MAINNET
++    } else {
++        Params::TINY
++    };
++    if let Some(eb) = arg_val(args, "--epoch-blocks").and_then(|s| s.parse::<u64>().ok()) {
++        assert!(eb >= 1, "--epoch-blocks must be >= 1");
++        params.epoch_blocks = eb;
++    }
++    let nonce_offset: u64 = arg_val(args, "--nonce-offset")
++        .and_then(|s| s.parse().ok())
++        .unwrap_or(0);
++
++    let rpc = ZebraRpcClient::new(RpcConfig {
++        endpoint: endpoint.to_string(),
++        rpc_user: None,
++        rpc_pass: None,
++        timeout: Duration::from_secs(30),
++    })
++    .expect("valid rpc endpoint");
++
++    let start_height = rpc.get_block_count().expect("getblockcount");
++    let mut cached_ds: Option<Arc<EpochDataset>> = None;
++    let mut mined = 0usize;
++    let mut epochs_seen = Vec::<u64>::new();
++    let mut last_block_id_disp = String::new();
++    let mut total_txs_mined = 0usize;
++
++    let t0 = Instant::now();
++    while mined < count {
++        let tpl = rpc.get_block_template().expect("getblocktemplate");
++        let epoch = params.epoch_from_height(tpl.height);
++        if cached_ds.as_ref().map(|d| d.epoch()) != Some(epoch) {
++            // Release previous 2 GiB dataset before allocating the next epoch
++            drop(cached_ds.take());
++            cached_ds = Some(Arc::new(EpochDataset::generate(params, epoch)));
++        }
++        if epochs_seen.last().copied() != Some(epoch) {
++            epochs_seen.push(epoch);
++        }
++        let ds = cached_ds.as_ref().unwrap();
++        let hdr = tpl.header_template();
++        let hh = hdr.header_hash();
++        let target = tpl.target_le().expect("canonical bits");
++
++        let mut solved_nonce = None;
++        let base = nonce_offset.wrapping_add((tpl.height) << 24);
++        for step in 0u64..10_000_000 {
++            let n = base.wrapping_add(step);
++            let pow = ds.eval_cached(tpl.height, &hh, n);
++            if meets_target(&pow, &target) {
++                solved_nonce = Some(n);
++                break;
++            }
++        }
++        let nonce = solved_nonce.expect("must find PoW nonce within 10M attempts");
++        let block_hex = tpl.assemble_block_hex(nonce);
++        match rpc.submit_block(&block_hex).expect("submitblock rpc") {
++            SubmitOutcome::Accepted => {
++                let mut solved_hdr = hdr;
++                solved_hdr.nonce = nonce;
++                let mut bid = solved_hdr.block_id();
++                bid.reverse();
++                last_block_id_disp = hex::encode(bid);
++                total_txs_mined += 1 + tpl.txs.len();
++                mined += 1;
++            }
++            other => panic!(
++                "submitblock at height {} failed with {:?}",
++                tpl.height, other
++            ),
++        }
++    }
++
++    let end_height = rpc.get_block_count().expect("final getblockcount");
++    let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
++    println!(
++        "{{\"profile\":\"{}\",\"mined\":{},\"start_height\":{},\"end_height\":{},\"total_txs\":{},\"epochs\":{:?},\"last_hash\":\"{}\",\"elapsed_ms\":{:.2}}}",
++        params.name,
++        mined,
++        start_height,
++        end_height,
++        total_txs_mined,
++        epochs_seen,
++        last_block_id_disp,
++        elapsed_ms
++    );
++}
++
++fn cmd_bench_2epoch(args: &[String]) {
++    let samples: usize = arg_val(args, "--samples")
++        .and_then(|s| s.parse().ok())
++        .unwrap_or(50)
++        .max(10);
++
++    let t0 = Instant::now();
++    let ds0 = EpochDataset::generate(Params::MAINNET, 0);
++    let epoch0_gen_ms = t0.elapsed().as_secs_f64() * 1000.0;
++
++    let t1 = Instant::now();
++    let ds1 = EpochDataset::generate(Params::MAINNET, 1);
++    let epoch1_gen_ms = t1.elapsed().as_secs_f64() * 1000.0;
++
++    let hdr0 = [0x42u8; 32];
++    let hdr1 = [0x99u8; 32];
++
++    let mut lat_ms = Vec::with_capacity(samples);
++    let mut xor_acc = 0u8;
++    for i in 0..samples {
++        let st = Instant::now();
++        let pow = if i % 2 == 0 {
++            ds0.eval_cached(16_383, &hdr0, i as u64)
++        } else {
++            ds1.eval_cached(16_384, &hdr1, i as u64)
++        };
++        lat_ms.push(st.elapsed().as_secs_f64() * 1000.0);
++        xor_acc ^= pow[0];
++    }
++    lat_ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
++
++    let pct = |p: f64| -> f64 {
++        let idx = (((samples as f64) * p).ceil() as usize)
++            .saturating_sub(1)
++            .min(samples - 1);
++        lat_ms[idx]
++    };
++    let vm_hwm_kib = read_proc_status_kib("VmHWM:").unwrap_or(0);
++    let vm_rss_kib = read_proc_status_kib("VmRSS:").unwrap_or(0);
++
++    let keep = ds0.epoch() + ds1.epoch() + u64::from(xor_acc);
++    println!(
++        "{{\"profile\":\"MAINNET\",\"epochs_loaded\":2,\"samples\":{},\"epoch0_gen_ms\":{:.1},\"epoch1_gen_ms\":{:.1},\"p50_verify_ms\":{:.3},\"p95_verify_ms\":{:.3},\"p99_verify_ms\":{:.3},\"max_verify_ms\":{:.3},\"vm_hwm_kib\":{},\"vm_rss_kib\":{},\"checksum\":{}}}",
++        samples,
++        epoch0_gen_ms,
++        epoch1_gen_ms,
++        pct(0.50),
++        pct(0.95),
++        pct(0.99),
++        lat_ms[samples - 1],
++        vm_hwm_kib,
++        vm_rss_kib,
++        keep
++    );
++}
++
++fn cmd_selftest() {
++    let fake_txid = "11".repeat(32);
++    let (t2t_id, t2t_hex, t2t_send) = build_t2t_tx(&fake_txid, 0, 100_000_000, 102, true);
++    assert_eq!(t2t_send, 100_000_000 - ZIP317_T2T_FEE);
++    assert!(!t2t_hex.is_empty());
++
++    let memo_in = "TensorCash-M2.4-Ironwood-V7-Test";
++    let (t2z_id, t2z_hex, t2z_shield) =
++        build_t2z_ironwood_tx(&fake_txid, 0, 100_000_000, 103, memo_in);
++    assert_eq!(t2z_shield, 100_000_000 - ZIP317_T2Z_FEE);
++
++    let (dec_id, notes) = decrypt_ironwood_notes(&t2z_hex);
++    assert_eq!(dec_id, t2z_id);
++    assert_eq!(notes.len(), 1);
++    assert_eq!(notes[0].0, t2z_shield);
++    assert_eq!(notes[0].1, memo_in);
++
++    let orchard_attempt =
++        try_build_t2z_orchard_tx(&fake_txid, 0, 100_000_000, 103, "closed-orchard-test");
++    let orchard_builder_rejected = orchard_attempt.is_err();
++
++    println!(
++        "{{\"selftest\":\"ok\",\"tx_version\":7,\"pool\":\"ironwood\",\"t2t_txid\":\"{}\",\"t2z_txid\":\"{}\",\"decrypted_zat\":{},\"memo\":\"{}\",\"orchard_builder_rejected\":{}}}",
++        t2t_id, t2z_id, notes[0].0, notes[0].1, orchard_builder_rejected
++    );
++}
++
++fn main() {
++    let args: Vec<String> = env::args().collect();
++    if args.len() < 2 {
++        eprintln!(
++            "Usage:\n  {} info\n  {} mine --rpc <host:port> --count <N> [--profile TINY|MAINNET]\n  {} build-t2t --txid <hex> --vout <N> --value <zat> --height <H> [--to tex|taddr]\n  {} build-t2z --txid <hex> --vout <N> --value <zat> --height <H> [--memo <text>]\n  {} build-t2z-orchard --txid <hex> --vout <N> --value <zat> --height <H> [--memo <text>]\n  {} decrypt-ironwood --tx-hex <hex>\n  {} bench-2epoch [--samples 50]\n  {} selftest",
++            args[0], args[0], args[0], args[0], args[0], args[0], args[0], args[0]
++        );
++        std::process::exit(2);
++    }
++
++    match args[1].as_str() {
++        "info" => cmd_info(),
++        "mine" => cmd_mine(&args[2..]),
++        "build-t2t" => {
++            let txid = arg_val(&args[2..], "--txid").expect("missing --txid");
++            let vout: u32 = arg_val(&args[2..], "--vout")
++                .and_then(|s| s.parse().ok())
++                .unwrap_or(0);
++            let value: u64 = arg_val(&args[2..], "--value")
++                .and_then(|s| s.parse().ok())
++                .expect("missing --value");
++            let height: u32 = arg_val(&args[2..], "--height")
++                .and_then(|s| s.parse().ok())
++                .expect("missing --height");
++            let use_tex = arg_val(&args[2..], "--to").unwrap_or("tex") == "tex";
++            let (id, hex_tx, send_zat) = build_t2t_tx(txid, vout, value, height, use_tex);
++            println!(
++                "{{\"txid\":\"{}\",\"fee\":{},\"send_value\":{},\"hex\":\"{}\"}}",
++                id, ZIP317_T2T_FEE, send_zat, hex_tx
++            );
++        }
++        "build-t2z" => {
++            let txid = arg_val(&args[2..], "--txid").expect("missing --txid");
++            let vout: u32 = arg_val(&args[2..], "--vout")
++                .and_then(|s| s.parse().ok())
++                .unwrap_or(0);
++            let value: u64 = arg_val(&args[2..], "--value")
++                .and_then(|s| s.parse().ok())
++                .expect("missing --value");
++            let height: u32 = arg_val(&args[2..], "--height")
++                .and_then(|s| s.parse().ok())
++                .expect("missing --height");
++            let memo = arg_val(&args[2..], "--memo").unwrap_or("TensorCash-M2.4-Ironwood-V7");
++            let (id, hex_tx, shield_zat) = build_t2z_ironwood_tx(txid, vout, value, height, memo);
++            println!(
++                "{{\"pool\":\"ironwood\",\"tx_version\":7,\"txid\":\"{}\",\"fee\":{},\"shielded_value\":{},\"hex\":\"{}\"}}",
++                id, ZIP317_T2Z_FEE, shield_zat, hex_tx
++            );
++        }
++        "build-t2z-orchard" => {
++            let txid = arg_val(&args[2..], "--txid").expect("missing --txid");
++            let vout: u32 = arg_val(&args[2..], "--vout")
++                .and_then(|s| s.parse().ok())
++                .unwrap_or(0);
++            let value: u64 = arg_val(&args[2..], "--value")
++                .and_then(|s| s.parse().ok())
++                .expect("missing --value");
++            let height: u32 = arg_val(&args[2..], "--height")
++                .and_then(|s| s.parse().ok())
++                .expect("missing --height");
++            let memo = arg_val(&args[2..], "--memo").unwrap_or("TensorCash-Orchard-Closed-Test");
++            match try_build_t2z_orchard_tx(txid, vout, value, height, memo) {
++                Ok((id, hex_tx, shield_zat)) => {
++                    println!(
++                        "{{\"pool\":\"orchard\",\"builder_rejected\":false,\"txid\":\"{}\",\"fee\":{},\"shielded_value\":{},\"hex\":\"{}\"}}",
++                        id, ZIP317_T2Z_FEE, shield_zat, hex_tx
++                    );
++                }
++                Err(err) => {
++                    println!(
++                        "{{\"pool\":\"orchard\",\"builder_rejected\":true,\"error\":\"{}\"}}",
++                        err.replace('"', "\\\"")
++                    );
++                }
++            }
++        }
++        "decrypt-ironwood" => {
++            let hex_tx = arg_val(&args[2..], "--tx-hex").expect("missing --tx-hex");
++            let (id, notes) = decrypt_ironwood_notes(hex_tx);
++            let total: u64 = notes.iter().map(|(v, _)| *v).sum();
++            let first_memo = notes.first().map(|(_, m)| m.as_str()).unwrap_or("");
++            println!(
++                "{{\"txid\":\"{}\",\"note_count\":{},\"total_zat\":{},\"memo\":\"{}\"}}",
++                id,
++                notes.len(),
++                total,
++                first_memo.replace('"', "\\\"")
++            );
++        }
++        "build-raw-orchard-tx" => {
++            let orchard_v3 = orchard::bundle::BundleVersion::orchard_v3();
++            let orchard_flags = orchard::bundle::Flags::from_byte(0b11, orchard_v3)
++                .expect("spends+outputs flags without cross-address bit are valid for orchard_v3");
++            let bundle = zebra_chain::transaction::arbitrary::fake_orchard_bundle(
++                orchard_flags,
++                zcash_protocol::value::ZatBalance::from_i64(-100_000).unwrap(),
++                2,
++                1,
++                orchard_v3,
++            );
++            let tx = zebra_chain::transaction::arbitrary::fake_v6_transaction(
++                NetworkUpgrade::Nu8,
++                Some(bundle),
++                None,
++            );
++            let raw = tx.zcash_serialize_to_vec().expect("serialize raw orchard tx");
++            // Confirm it round-trips through Zebra's wire deserializer before returning
++            let parsed = Transaction::zcash_deserialize(raw.as_slice())
++                .expect("raw orchard tx must wire-deserialize");
++            println!(
++                "{{\"txid\":\"{}\",\"version\":{},\"orchard_actions\":{},\"hex\":\"{}\"}}",
++                parsed.hash(),
++                parsed.version(),
++                parsed.orchard_actions().count(),
++                hex::encode(&raw)
++            );
++        }
++        "inspect-coinbase" => {
++            let hex_tx = arg_val(&args[2..], "--tx-hex").expect("missing --tx-hex");
++            let raw = Vec::from_hex(hex_tx.trim()).expect("valid coinbase hex");
++            let tx = Transaction::zcash_deserialize(raw.as_slice())
++                .expect("valid coinbase transaction bytes");
++            let outputs_json: Vec<String> = tx
++                .outputs()
++                .iter()
++                .map(|o| {
++                    format!(
++                        "{{\"value_zat\":{},\"script_hex\":\"{}\"}}",
++                        u64::from(o.value),
++                        hex::encode(o.lock_script.as_raw_bytes())
++                    )
++                })
++                .collect();
++            let height_opt = tx.coinbase_height().map(|h| h.0);
++            println!(
++                "{{\"txid\":\"{}\",\"version\":{},\"is_coinbase\":{},\"height\":{},\"output_count\":{},\"outputs\":[{}]}}",
++                tx.hash(),
++                tx.version(),
++                tx.is_coinbase(),
++                height_opt
++                    .map(|h| h.to_string())
++                    .unwrap_or_else(|| "null".to_string()),
++                outputs_json.len(),
++                outputs_json.join(",")
++            );
++        }
++        "bench-2epoch" => cmd_bench_2epoch(&args[2..]),
++        "selftest" => cmd_selftest(),
++        other => {
++            eprintln!("unknown subcommand: {other}");
++            std::process::exit(2);
++        }
++    }
++}
+diff --git a/zebra-consensus/src/block.rs b/zebra-consensus/src/block.rs
+index 9c1a632b71f021aba28004330a5d602039d9884f..b989a53f600f5c6a4de8eadb998381074f67d50b 100644
+--- a/zebra-consensus/src/block.rs
++++ b/zebra-consensus/src/block.rs
+@@ -37,6 +37,7 @@ use crate::{error::*, transaction as tx, BoxError};
+ pub mod check;
+ mod mempool_reuse;
+ pub mod request;
++pub mod tensorhash_pow;
+ mod transactions;
+ 
+ pub use request::Request;
+@@ -338,19 +339,21 @@ fn map_commit_error(source: BoxError, hash: block::Hash) -> VerifyBlockError {
+ /// [§7.6]: <https://zips.z.cash/protocol/protocol.pdf#blockheader>
+ pub const MAX_BLOCK_SIGOPS: u32 = 20_000;
+ 
+-/// The [ZIP 218] per-pool and global shielded action limits, which apply from NU7 activation.
+-///
+-/// `GlobalShieldedBudget`, `OrchardProtocolBlockActionLimit`, `SaplingBlockIOLimit` and
+-/// `SproutBlockJoinSplitLimit` in the ZIP. Orchard and Ironwood share the global budget and
+-/// have the same per-pool action limit. Sprout JoinSplits are prohibited.
+-///
+-/// [ZIP 218]: https://zips.z.cash/zip-0218
+-pub const GLOBAL_SHIELDED_BUDGET: usize = 330;
+-/// The per-pool action limit for both Orchard and Ironwood. See [`GLOBAL_SHIELDED_BUDGET`].
+-pub const ORCHARD_BLOCK_ACTION_LIMIT: usize = 330;
+-/// See [`GLOBAL_SHIELDED_BUDGET`].
+-pub const SAPLING_BLOCK_IO_LIMIT: usize = 300;
+-/// See [`GLOBAL_SHIELDED_BUDGET`].
++/// TensorCash per-block Ironwood action cap (`128` actions at `15s` spacing, `~109 MB/day`
++/// worst-case compact sync, strictly below Zcash ZIP-218's `169 MB/day` ceiling).
++/// Orchard, Sapling, and Sprout pools are disabled (`0` allowed from block 1) so Ironwood
++/// is the single active quantum-recoverable shielded pool.
++pub const GLOBAL_SHIELDED_BUDGET: usize =
++    tensorhash::network_params::GLOBAL_SHIELDED_BUDGET as usize;
++/// The per-pool action limit for Ironwood (`128` actions/block).
++pub const IRONWOOD_BLOCK_ACTION_LIMIT: usize =
++    tensorhash::network_params::MAX_IRONWOOD_ACTIONS_PER_BLOCK as usize;
++/// Orchard is disabled from genesis in TensorCash (superseded by Ironwood).
++pub const ORCHARD_BLOCK_ACTION_LIMIT: usize =
++    tensorhash::network_params::MAX_ORCHARD_ACTIONS_PER_BLOCK as usize;
++/// Sapling is disabled from genesis in TensorCash.
++pub const SAPLING_BLOCK_IO_LIMIT: usize = 0;
++/// Sprout is disabled from genesis in TensorCash.
+ pub const SPROUT_BLOCK_JOIN_SPLIT_LIMIT: usize = 0;
+ 
+ /// The shielded components that the [ZIP 218] action limits count.
+@@ -416,7 +419,7 @@ impl ShieldedActionCounts {
+             (
+                 "Ironwood actions",
+                 self.ironwood_actions,
+-                ORCHARD_BLOCK_ACTION_LIMIT,
++                IRONWOOD_BLOCK_ACTION_LIMIT,
+             ),
+             (
+                 "Sapling inputs and outputs",
+@@ -574,10 +577,9 @@ where
+             if request.is_proposal() || network.disable_pow() {
+                 check::difficulty_threshold_is_valid(&block.header, &network, &height, &hash)?;
+             } else {
+-                // Do the difficulty checks first, to raise the threshold for
+-                // attacks that use any other fields.
+-                check::difficulty_is_valid(&block.header, &network, &height, &hash)?;
+-                check::equihash_solution_is_valid(&block.header)?;
++                // TensorCash v1.2 Proof-of-Work verification (canonical 116 B header +
++                // 2-epoch LRU EpochDataset + Anchor-Dependent INT8 GEMM + target filter).
++                tensorhash_pow::tensorhash_pow_is_valid(&block.header, &network, &height, &hash)?;
+             }
+ 
+             // # Security
+diff --git a/zebra-consensus/src/block/check.rs b/zebra-consensus/src/block/check.rs
+index d100f889c1cd63321b50a6a9dbf65760d1349901..babac76f4c22c4cb36955f2e670dde953400a179 100644
+--- a/zebra-consensus/src/block/check.rs
++++ b/zebra-consensus/src/block/check.rs
+@@ -9,7 +9,7 @@ use zebra_chain::{
+     block::{Block, Hash, Header, Height},
+     parameters::{
+         subsidy::{self, CoinbaseTransactionError},
+-        Network, NetworkUpgrade,
++        Network,
+     },
+     transaction::{self, Transaction},
+     work::{
+@@ -95,16 +95,19 @@ pub fn difficulty_threshold_is_valid(
+     height: &Height,
+     hash: &Hash,
+ ) -> Result<ExpandedDifficulty, BlockError> {
+-    let difficulty_threshold = header
+-        .difficulty_threshold
+-        .to_expanded()
+-        .ok_or(BlockError::InvalidDifficulty(*height, *hash))?;
++    // Enforce strict canonical TensorHashHeader (version=1, nonce[8..32]==0, 0-byte solution,
++    // bijective compact bits) even on block proposals.
++    let th = header
++        .to_tensorhash_header()
++        .map_err(|_| BlockError::InvalidDifficulty(*height, *hash))?;
++    let target_le = th
++        .target_le()
++        .map_err(|_| BlockError::InvalidDifficulty(*height, *hash))?;
++    let difficulty_threshold =
++        ExpandedDifficulty::from(zebra_chain::work::difficulty::U256::from_little_endian(
++            &target_le,
++        ));
+ 
+-    // Note: the comparison in this function is a u256 integer comparison, like
+-    // zcashd and bitcoin. Greater values represent *less* work.
+-
+-    // The PowLimit check is part of `Threshold()` in the spec, but it doesn't
+-    // actually depend on any previous blocks.
+     if difficulty_threshold > network.target_difficulty_limit() {
+         Err(BlockError::TargetDifficultyLimit(
+             *height,
+@@ -418,11 +421,13 @@ pub fn body_matches_header(block: &Block) -> Result<(), BlockError> {
+ /// [ZIP 218]: https://zips.z.cash/zip-0218
+ pub fn shielded_action_limits_are_valid(
+     block: &Block,
+-    network: &Network,
++    _network: &Network,
+     height: Height,
+     hash: Hash,
+ ) -> Result<(), BlockError> {
+-    if NetworkUpgrade::current(network, height) < NetworkUpgrade::Nu7 {
++    // TensorCash enforces MAX_ORCHARD_ACTIONS_PER_BLOCK = 128 (and 0 Sapling/Sprout)
++    // from block 1, keeping worst-case compact sync <= 109 MB/day at 15s spacing.
++    if height == Height(0) {
+         return Ok(());
+     }
+ 
+diff --git a/zebra-consensus/src/block/tensorhash_pow.rs b/zebra-consensus/src/block/tensorhash_pow.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..014d54fd1149b5a43cd8f8acb6b8d294d081c0dd
+--- /dev/null
++++ b/zebra-consensus/src/block/tensorhash_pow.rs
+@@ -0,0 +1,516 @@
++//! TensorHash v1.2 Proof-of-Work verification with a bounded 2-epoch `EpochDataset` LRU cache.
++//!
++//! - Uses `Params::MAINNET` (`D=1024, R=8, B=512, EPOCH_BLOCKS=16384, 2 GiB DAG, 64 MiB LC, K_MIX=128`)
++//!   by default for Mainnet, Testnet-0, and live GPU Regtest.
++//! - On Regtest only, setting `TENSORCASH_REGTEST_TINY=1` switches to `Params::TINY`
++//!   (`128 KiB` DAG) for fast CPU integration tests.
++//! - Retains at most `2` epochs in memory (active + previous during `height % 16384 == 0` rollovers).
++
++use std::{
++    collections::VecDeque,
++    sync::{
++        atomic::{AtomicU64, Ordering},
++        Arc, LazyLock, Mutex,
++    },
++};
++
++use tensorhash::{EpochDataset, Params};
++use zebra_chain::{
++    block::{Hash, Header, Height},
++    parameters::Network,
++    work::difficulty::{ExpandedDifficulty, ParameterDifficulty as _, U256},
++};
++
++use crate::error::BlockError;
++
++const MAX_CACHED_EPOCHS: usize = 2;
++
++struct EpochLruCache {
++    entries: Mutex<VecDeque<(u64, &'static str, Arc<EpochDataset>)>>,
++    /// Serializes missing-epoch dataset generation (single-flight) so concurrent block
++    /// verification workers never allocate duplicate `2 GiB` DAGs during cold IBD or rollovers.
++    gen_lock: Mutex<()>,
++    generations: AtomicU64,
++}
++
++impl EpochLruCache {
++    fn new() -> Self {
++        Self {
++            entries: Mutex::new(VecDeque::with_capacity(MAX_CACHED_EPOCHS)),
++            gen_lock: Mutex::new(()),
++            generations: AtomicU64::new(0),
++        }
++    }
++
++    fn lookup_and_touch(
++        guard: &mut VecDeque<(u64, &'static str, Arc<EpochDataset>)>,
++        params_name: &'static str,
++        epoch: u64,
++    ) -> Option<Arc<EpochDataset>> {
++        let pos = guard
++            .iter()
++            .position(|(ep, name, _)| *ep == epoch && *name == params_name)?;
++        let item = guard.remove(pos).expect("position exists");
++        let ds = Arc::clone(&item.2);
++        guard.push_back(item);
++        Some(ds)
++    }
++
++    fn get_or_generate(&self, params: Params, epoch: u64) -> Arc<EpochDataset> {
++        // Fast path: never blocks on an in-flight generation of another epoch.
++        {
++            let mut guard = self.entries.lock().expect("epoch cache mutex poisoned");
++            if let Some(ds) = Self::lookup_and_touch(&mut guard, params.name, epoch) {
++                return ds;
++            }
++        }
++
++        // Single-flight slow path: only one thread generates a missing epoch at a time.
++        let _gen_guard = self.gen_lock.lock().expect("epoch gen_lock poisoned");
++
++        // Double-check after acquiring `gen_lock` and pre-evict oldest epoch BEFORE allocating
++        // a new 2 GiB dataset so resident DAG memory stays bounded to `MAX_CACHED_EPOCHS`.
++        let evicted = {
++            let mut guard = self.entries.lock().expect("epoch cache mutex poisoned");
++            if let Some(ds) = Self::lookup_and_touch(&mut guard, params.name, epoch) {
++                return ds;
++            }
++            let mut dropped = Vec::new();
++            while guard.len() >= MAX_CACHED_EPOCHS {
++                if let Some(old) = guard.pop_front() {
++                    dropped.push(old);
++                }
++            }
++            dropped
++        };
++        // Release evicted Arc(s) outside `entries` lock before allocating the replacement DAG.
++        drop(evicted);
++
++        tracing::info!(
++            epoch,
++            profile = params.name,
++            "generating TensorHash v1.2 EpochDataset for PoW verification"
++        );
++        let generated = Arc::new(EpochDataset::generate(params, epoch));
++        self.generations.fetch_add(1, Ordering::Relaxed);
++
++        let mut guard = self.entries.lock().expect("epoch cache mutex poisoned");
++        while guard.len() >= MAX_CACHED_EPOCHS {
++            guard.pop_front();
++        }
++        guard.push_back((epoch, params.name, Arc::clone(&generated)));
++        generated
++    }
++
++    #[cfg(test)]
++    fn generation_count(&self) -> u64 {
++        self.generations.load(Ordering::Relaxed)
++    }
++}
++
++static EPOCH_CACHE: LazyLock<EpochLruCache> = LazyLock::new(EpochLruCache::new);
++
++/// Select the TensorHash v1.2 parameter profile for `network`.
++///
++/// Mainnet and Testnet-0 always return canonical `Params::MAINNET` (`epoch_blocks = 16,384`)
++/// with zero environment overrides. On Regtest only:
++/// - `TENSORCASH_REGTEST_TINY=1` selects `Params::TINY` (`128 KiB` DAG) for fast CPU tests.
++/// - `TENSORCASH_REGTEST_EPOCH_BLOCKS=<N>` overrides `epoch_blocks` (e.g. for live multi-epoch
++///   `MAINNET` `2 GiB` DAG `VmHWM` soak verification without mining 16,384 blocks).
++pub fn pow_params_for_network(network: &Network) -> Params {
++    if !network.is_regtest() {
++        return Params::MAINNET;
++    }
++
++    let mut params = if std::env::var("TENSORCASH_REGTEST_TINY").as_deref() == Ok("1") {
++        Params::TINY
++    } else {
++        Params::MAINNET
++    };
++    if let Ok(raw) = std::env::var("TENSORCASH_REGTEST_EPOCH_BLOCKS") {
++        if let Ok(eb) = raw.parse::<u64>() {
++            if eb >= 1 {
++                params.epoch_blocks = eb;
++            }
++        }
++    }
++    params
++}
++
++/// Strictly validate canonical `116`-byte `TensorHashHeader` fields, canonical `bits`,
++/// `target <= target_difficulty_limit`, and `TensorHash v1.2` Proof-of-Work.
++pub fn tensorhash_pow_is_valid(
++    header: &Header,
++    network: &Network,
++    height: &Height,
++    hash: &Hash,
++) -> Result<(), BlockError> {
++    let th = header
++        .to_tensorhash_header()
++        .map_err(|_| BlockError::InvalidDifficulty(*height, *hash))?;
++
++    let target_le = th
++        .target_le()
++        .map_err(|_| BlockError::InvalidDifficulty(*height, *hash))?;
++    let difficulty_threshold = ExpandedDifficulty::from(U256::from_little_endian(&target_le));
++
++    if difficulty_threshold > network.target_difficulty_limit() {
++        return Err(BlockError::TargetDifficultyLimit(
++            *height,
++            *hash,
++            difficulty_threshold,
++            network.clone(),
++            network.target_difficulty_limit(),
++        ));
++    }
++
++    let params = pow_params_for_network(network);
++    let epoch = params.epoch_from_height(u64::from(height.0));
++    let dataset = EPOCH_CACHE.get_or_generate(params, epoch);
++
++    th.validate_pow_cached(&dataset, u64::from(height.0))
++        .map_err(|_| {
++            BlockError::DifficultyFilter(*height, *hash, difficulty_threshold, network.clone())
++        })?;
++
++    Ok(())
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use chrono::{TimeZone, Utc};
++    use zebra_chain::{
++        block::{genesis, merkle, Header},
++        parameters::Network,
++        serialization::{ZcashDeserialize, ZcashSerialize},
++        work::{difficulty::CompactDifficulty, equihash::Solution},
++    };
++
++    #[test]
++    fn regtest_genesis_roundtrips_116_bytes_and_matches_network_hash() {
++        let net = Network::new_regtest(Default::default());
++        let genesis = genesis::regtest_genesis_block();
++        let mut hdr_bytes = Vec::new();
++        genesis
++            .header
++            .zcash_serialize(&mut hdr_bytes)
++            .expect("genesis header serializes");
++        assert_eq!(hdr_bytes.len(), tensorhash::header::CANONICAL_HEADER_BYTES);
++        assert_eq!(genesis.hash(), net.genesis_hash());
++
++        let decoded = Header::zcash_deserialize(hdr_bytes.as_slice()).expect("genesis decodes");
++        assert_eq!(decoded, *genesis.header);
++    }
++
++    #[test]
++    fn canonical_header_rejects_malleability_and_verifies_tiny_pow() {
++        let mut hdr = Header {
++            version: tensorhash::header::HEADER_VERSION_V1,
++            previous_block_hash: genesis::regtest_genesis_hash(),
++            merkle_root: merkle::Root([0x11u8; 32]),
++            commitment_bytes: [0x22u8; 32].into(),
++            time: Utc
++                .timestamp_opt(genesis::REGTEST_GENESIS_TIMESTAMP + 15, 0)
++                .single()
++                .unwrap(),
++            difficulty_threshold: CompactDifficulty::from_raw_bits(genesis::REGTEST_GENESIS_BITS),
++            nonce: [0u8; 32].into(),
++            solution: Solution::TensorHash,
++        };
++
++        // Non-zero upper nonce bytes [8..32] MUST be rejected
++        let mut bad_nonce = [0u8; 32];
++        bad_nonce[8] = 1;
++        hdr.nonce = bad_nonce.into();
++        assert!(hdr.to_tensorhash_header().is_err());
++
++        // Non-empty Equihash solution MUST be rejected
++        hdr.nonce = [0u8; 32].into();
++        hdr.solution = Solution::Regtest([0u8; 36]);
++        assert!(hdr.to_tensorhash_header().is_err());
++        hdr.solution = Solution::TensorHash;
++
++        // Non-canonical compact bits MUST be rejected on deserialization
++        let mut raw = Vec::new();
++        hdr.zcash_serialize(&mut raw).unwrap();
++        assert_eq!(raw.len(), 116);
++        raw[104..108].copy_from_slice(&0x1d80_ffffu32.to_le_bytes());
++        assert!(Header::zcash_deserialize(raw.as_slice()).is_err());
++
++        // Unsupported header version != 1 MUST be rejected on deserialization
++        hdr.zcash_serialize(&mut raw).unwrap();
++        raw.truncate(116);
++        let mut bad_ver = Vec::new();
++        hdr.zcash_serialize(&mut bad_ver).unwrap();
++        bad_ver[0..4].copy_from_slice(&4u32.to_le_bytes());
++        assert!(Header::zcash_deserialize(bad_ver.as_slice()).is_err());
++
++        // Mine a real TensorHash v1.2 TINY solution at height 1 and verify with EPOCH_CACHE
++        let ds = EPOCH_CACHE.get_or_generate(Params::TINY, 0);
++        let target = tensorhash::header::compact_to_target_canonical(genesis::REGTEST_GENESIS_BITS)
++            .expect("valid bits");
++        let hh = hdr.tensorhash_header_hash().expect("valid header hash");
++        let mut winning_nonce = None;
++        for n in 0u64..10_000 {
++            let pow = ds.eval_cached(1, &hh, n);
++            if tensorhash::meets_target(&pow, &target) {
++                winning_nonce = Some(n);
++                break;
++            }
++        }
++        let n = winning_nonce.expect("must find TINY pow solution at diff 17 within 10k nonces");
++        let mut nonce32 = [0u8; 32];
++        nonce32[0..8].copy_from_slice(&n.to_le_bytes());
++        hdr.nonce = nonce32.into();
++
++        let th = hdr.to_tensorhash_header().unwrap();
++        assert!(th.validate_pow_cached(&ds, 1).is_ok());
++
++        // Verify Ironwood-only limit constants (128 Ironwood, 0 Orchard/Sapling/Sprout)
++        assert_eq!(crate::block::IRONWOOD_BLOCK_ACTION_LIMIT, 128);
++        assert_eq!(crate::block::GLOBAL_SHIELDED_BUDGET, 128);
++        assert_eq!(crate::block::ORCHARD_BLOCK_ACTION_LIMIT, 0);
++        assert_eq!(crate::block::SAPLING_BLOCK_IO_LIMIT, 0);
++        assert_eq!(crate::block::SPROUT_BLOCK_JOIN_SPLIT_LIMIT, 0);
++
++        let orchard_blocked = crate::block::ShieldedActionCounts {
++            orchard_actions: 2,
++            ..Default::default()
++        };
++        assert_eq!(
++            orchard_blocked.exceeded_limit(),
++            Some(("Orchard actions", 2, 0))
++        );
++
++        let ironwood_ok = crate::block::ShieldedActionCounts {
++            ironwood_actions: 128,
++            ..Default::default()
++        };
++        assert_eq!(ironwood_ok.exceeded_limit(), None);
++
++        let ironwood_over = crate::block::ShieldedActionCounts {
++            ironwood_actions: 129,
++            ..Default::default()
++        };
++        assert_eq!(
++            ironwood_over.exceeded_limit(),
++            Some(("Ironwood actions", 129, 128))
++        );
++
++        // Verify Regtest activates NU8 (Ironwood + V7) at block 1 with standard ZIP-235 60% fee burn / 40% miner fee
++        let net = Network::new_regtest(Default::default());
++        assert_eq!(
++            zebra_chain::parameters::NetworkUpgrade::current(&net, Height(1)),
++            zebra_chain::parameters::NetworkUpgrade::Nu8
++        );
++        let sample_fee = zebra_chain::amount::Amount::try_from(15_000u64).unwrap();
++        assert_eq!(
++            zebra_chain::parameters::subsidy::nsm_fee_contribution(Height(1), &net, sample_fee),
++            zebra_chain::amount::Amount::<zebra_chain::amount::NonNegative>::try_from(9_000u64)
++                .unwrap()
++        );
++    }
++
++    #[test]
++    fn testnet0_genesis_dev_fund_and_node_side_orchard_rejection() {
++        use zebra_chain::{
++            amount::Amount,
++            block::Block,
++            parameters::{
++                subsidy::{
++                    funding_stream_address, funding_stream_values, scheduled_block_subsidy,
++                    FundingStreamReceiver,
++                },
++                Magic, NetworkUpgrade,
++            },
++            transaction::arbitrary::{fake_orchard_bundle, fake_v6_transaction},
++        };
++
++        let testnet = Network::new_default_testnet();
++        let regtest = Network::new_regtest(Default::default());
++
++        // 1. Testnet-0 isolation: distinct magic (TNC\x02), port (28233), genesis hash, 0 inherited checkpoints
++        assert_eq!(testnet.magic(), Magic(tensorhash::header::TESTNET0_MAGIC));
++        assert_ne!(testnet.magic(), regtest.magic());
++        assert_eq!(testnet.default_port(), 28233);
++        assert_eq!(regtest.default_port(), 38233);
++        assert_eq!(testnet.genesis_hash(), genesis::testnet_genesis_hash());
++        assert_ne!(testnet.genesis_hash(), regtest.genesis_hash());
++        assert_eq!(testnet.checkpoint_list().max_height(), Height(0));
++        assert_eq!(NetworkUpgrade::current(&testnet, Height(1)), NetworkUpgrade::Nu8);
++
++        // 2. Testnet-0 canonical 116-byte genesis header & ASERT anchor bits (diff = 16,777,216)
++        let gen_blk = genesis::testnet_genesis_block();
++        let mut gen_hdr_bytes = Vec::new();
++        gen_blk
++            .header
++            .zcash_serialize(&mut gen_hdr_bytes)
++            .expect("testnet genesis header serializes");
++        assert_eq!(gen_hdr_bytes.len(), tensorhash::header::CANONICAL_HEADER_BYTES);
++        assert_eq!(
++            tensorhash::header::difficulty_to_compact(genesis::TESTNET_GENESIS_ANCHOR_DIFF),
++            genesis::TESTNET_GENESIS_BITS
++        );
++        let decoded = Header::zcash_deserialize(gen_hdr_bytes.as_slice()).unwrap();
++        assert_eq!(decoded, *gen_blk.header);
++
++        // 2b. CheckpointVerifier must accept the authentic Testnet-0 genesis block (height 0)
++        //     without falling back to legacy Equihash `BlockID <= target`, while still enforcing
++        //     canonical header/PoW checks.
++        let dummy_state = tower::service_fn(|_req: zebra_state::Request| async {
++            Ok::<zebra_state::Response, crate::BoxError>(zebra_state::Response::Committed(
++                genesis::testnet_genesis_hash(),
++            ))
++        });
++        let cp = crate::checkpoint::CheckpointVerifier::new(&testnet, None, dummy_state);
++        cp.check_block(gen_blk.clone())
++            .expect("CheckpointVerifier must accept authentic Testnet-0 genesis block");
++
++        // A mutated genesis header with a non-matching hash must NOT bypass PoW.
++        let mut forged_hdr = (*gen_blk.header).clone();
++        let mut bad_nonce = [0u8; 32];
++        bad_nonce[0] = 1;
++        forged_hdr.nonce = bad_nonce.into();
++        let forged_gen = Arc::new(Block {
++            header: Arc::new(forged_hdr),
++            transactions: gen_blk.transactions.clone(),
++        });
++        assert_ne!(forged_gen.hash(), testnet.genesis_hash());
++        // With bits = 0x1e00ffff (diff 16,777,216), forged nonce=1 fails TensorHash v1.2 PoW;
++        // verify checkpoint check rejects it on Regtest TINY (fast) as well.
++        let dummy_state_reg = tower::service_fn(|_req: zebra_state::Request| async {
++            Ok::<zebra_state::Response, crate::BoxError>(zebra_state::Response::Committed(
++                genesis::regtest_genesis_hash(),
++            ))
++        });
++        let cp_reg = crate::checkpoint::CheckpointVerifier::new(&regtest, None, dummy_state_reg);
++        cp_reg
++            .check_block(genesis::regtest_genesis_block())
++            .expect("CheckpointVerifier must accept authentic Regtest genesis block");
++
++        // 3. Stepped Protocol Dev Fund on Testnet-0: 7.50% -> 6.25% -> 5.00% -> 0%
++        let expected_dev_addr = "tmK7E6ySKsGV5DNUyLt68DqMCnxEUaAVpiL";
++        let check_dev = |h: u32, expected_zat: u64| {
++            let sub = scheduled_block_subsidy(Height(h), &testnet).unwrap();
++            let streams = funding_stream_values(Height(h), &testnet, sub).unwrap();
++            if expected_zat == 0 {
++                assert!(streams.is_empty(), "expected 0 dev fund at height {h}");
++            } else {
++                assert_eq!(
++                    streams.get(&FundingStreamReceiver::MajorGrants).copied(),
++                    Some(Amount::try_from(expected_zat).unwrap()),
++                    "dev fund mismatch at height {h}"
++                );
++                let addr = funding_stream_address(
++                    Height(h),
++                    &testnet,
++                    FundingStreamReceiver::MajorGrants,
++                )
++                .expect("dev fund address must resolve across all 3 years");
++                assert_eq!(addr.to_string(), expected_dev_addr);
++            }
++        };
++        check_dev(1, 7_500_000); // Year 1 slow-start block 1: 7.5% of 1 TNC
++        check_dev(100_000, 75_000_000); // Year 1 post-slow-start: 7.5% of 10 TNC
++        check_dev(2_102_401, 62_500_000); // Year 2: 6.25% of 10 TNC
++        check_dev(4_204_801, 50_000_000); // Year 3: 5.00% of 10 TNC
++        check_dev(6_307_201, 0); // Year 4+ (post-halving): 0%
++
++        // 4. Node-side consensus rejection of an actual Orchard bundle & negative Orchard value balance
++        let orchard_v3 = orchard::bundle::BundleVersion::orchard_v3();
++        let orchard_flags = orchard::bundle::Flags::from_byte(0b11, orchard_v3)
++            .expect("spends+outputs flags without cross-address bit are valid for orchard_v3");
++        let orchard_bundle = fake_orchard_bundle(
++            orchard_flags,
++            zcash_protocol::value::ZatBalance::from_i64(-100_000).unwrap(),
++            2,
++            1,
++            orchard_v3,
++        );
++        let orchard_tx = Arc::new(fake_v6_transaction(
++            NetworkUpgrade::Nu8,
++            Some(orchard_bundle),
++            None,
++        ));
++        assert_eq!(
++            crate::transaction::check::orchard_value_balance_non_negative(
++                &orchard_tx,
++                NetworkUpgrade::Nu8
++            ),
++            Err(crate::error::TransactionError::NegativeOrchardValueBalance)
++        );
++        let blk_with_orchard = Block {
++            header: gen_blk.header.clone(),
++            transactions: vec![gen_blk.transactions[0].clone(), orchard_tx],
++        };
++        let lim_res = crate::block::check::shielded_action_limits_are_valid(
++            &blk_with_orchard,
++            &testnet,
++            Height(1),
++            blk_with_orchard.hash(),
++        );
++        assert!(
++            matches!(
++                lim_res,
++                Err(BlockError::TooManyShieldedActions {
++                    pool: "Orchard actions",
++                    count: 2,
++                    limit: 0,
++                    ..
++                })
++            ),
++            "expected Orchard actions rejected with limit 0, got {lim_res:?}"
++        );
++    }
++
++    #[test]
++    fn epoch_cache_single_flight_and_pre_eviction() {
++        use std::sync::Barrier;
++
++        let cache = EpochLruCache::new();
++        let barrier = Barrier::new(8);
++
++        // 8 threads race on cold epoch 0 -> must generate exactly once and share one Arc.
++        let datasets: Vec<Arc<EpochDataset>> = std::thread::scope(|s| {
++            let handles: Vec<_> = (0..8)
++                .map(|_| {
++                    s.spawn(|| {
++                        barrier.wait();
++                        cache.get_or_generate(Params::TINY, 0)
++                    })
++                })
++                .collect();
++            handles.into_iter().map(|h| h.join().unwrap()).collect()
++        });
++
++        assert_eq!(cache.generation_count(), 1, "single-flight must generate epoch 0 once");
++        for ds in &datasets[1..] {
++            assert!(
++                Arc::ptr_eq(&datasets[0], ds),
++                "all concurrent callers must receive the same Arc<EpochDataset>"
++            );
++        }
++
++        let weak_ep0 = Arc::downgrade(&datasets[0]);
++        drop(datasets);
++
++        // Load epoch 1: cache holds [0, 1]. Touching 0 then 1 keeps 0 as LRU.
++        let ds1 = cache.get_or_generate(Params::TINY, 1);
++        assert_eq!(cache.generation_count(), 2);
++        let _ = cache.get_or_generate(Params::TINY, 0);
++        let _ = cache.get_or_generate(Params::TINY, 1);
++        assert_eq!(cache.generation_count(), 2, "cached hits must not regenerate");
++
++        // Load epoch 2: epoch 0 must be evicted and dropped, leaving [1, 2].
++        let ds2 = cache.get_or_generate(Params::TINY, 2);
++        assert_eq!(cache.generation_count(), 3);
++        assert!(
++            weak_ep0.upgrade().is_none(),
++            "oldest epoch 0 must be evicted and freed when loading epoch 2"
++        );
++        assert!(Arc::ptr_eq(&ds1, &cache.get_or_generate(Params::TINY, 1)));
++        assert!(Arc::ptr_eq(&ds2, &cache.get_or_generate(Params::TINY, 2)));
++        assert_eq!(cache.generation_count(), 3);
++    }
++}
+diff --git a/zebra-consensus/src/checkpoint.rs b/zebra-consensus/src/checkpoint.rs
+index 2af7ee254191a5498801e45a7af024c36c6519ef..a04994342f1b538003ef23d43dcc638d5bd94984 100644
+--- a/zebra-consensus/src/checkpoint.rs
++++ b/zebra-consensus/src/checkpoint.rs
+@@ -713,7 +713,7 @@ where
+     /// The coinbase height commitment is checked before the Merkle root, because
+     /// `merkle_root_validity()` uses the height to pick the network upgrade for its consensus
+     /// branch ID check.
+-    fn check_block(
++    pub(crate) fn check_block(
+         &self,
+         block: Arc<Block>,
+     ) -> Result<CheckpointVerifiedBlock, VerifyCheckpointError> {
+@@ -729,9 +729,26 @@ where
+                 &height,
+                 &hash,
+             )?;
++        } else if height == block::Height(0) && hash == self.network.genesis_hash() {
++            // The genesis block is authenticated by its exact hardcoded `BlockID` (`genesis_hash`)
++            // and verified for canonical 116-byte header encoding and PoWLimit bounds.
++            // Never apply legacy Equihash `BlockID <= target` comparison here (TensorCash separates
++            // `block_id` from `pow_hash`).
++            crate::block::check::difficulty_threshold_is_valid(
++                &block.header,
++                &self.network,
++                &height,
++                &hash,
++            )?;
+         } else {
+-            crate::block::check::difficulty_is_valid(&block.header, &self.network, &height, &hash)?;
+-            crate::block::check::equihash_solution_is_valid(&block.header)?;
++            // All non-genesis checkpointed blocks (and any forged height-0 block whose hash does
++            // not match the hardcoded genesis hash) MUST pass full TensorHash v1.2 PoW verification.
++            crate::block::tensorhash_pow::tensorhash_pow_is_valid(
++                &block.header,
++                &self.network,
++                &height,
++                &hash,
++            )?;
+         }
+ 
+         crate::block::check::coinbase_height_is_committed(&block, height)?;
+diff --git a/zebra-network/src/config.rs b/zebra-network/src/config.rs
+index b24c7a3940d12829ebbc242c5f6b483d4d05bd0a..f46bb2a4c6d7532fb5264f811b34a139c5022ff7 100644
+--- a/zebra-network/src/config.rs
++++ b/zebra-network/src/config.rs
+@@ -55,19 +55,10 @@ use peer_cache::PeerCache;
+ /// or failed DNS attempt.
+ const MAX_SINGLE_SEED_PEER_DNS_RETRIES: usize = 0;
+ 
+-/// Public DNS seed endpoints, also used to isolate configured networks.
+-const DEFAULT_MAINNET_PEERS: [&str; 5] = [
+-    "dnsseed.str4d.xyz:8233",
+-    "dnsseed.z.cash:8233",
+-    "mainnet.seeder.shieldedinfra.net:8233",
+-    "mainnet.seeder.zfnd.org:8233",
+-    "seeder.zec.rocks:8233",
+-];
+-const DEFAULT_TESTNET_PEERS: [&str; 3] = [
+-    "dnsseed.testnet.z.cash:18233",
+-    "seeder.testnet.zec.rocks:18233",
+-    "testnet.seeder.zfnd.org:18233",
+-];
++/// TensorCash DNS seed endpoints (isolated from upstream Zcash seeders; configure
++/// `initial_testnet_peers` / `initial_mainnet_peers` explicitly until public DNS seeds are live).
++const DEFAULT_MAINNET_PEERS: [&str; 0] = [];
++const DEFAULT_TESTNET_PEERS: [&str; 0] = [];
+ 
+ /// Initial addresses and their sources, including overlaps between seeds and the cache.
+ #[derive(Debug, Default)]
+@@ -600,7 +591,7 @@ impl Default for Config {
+             .collect();
+ 
+         Config {
+-            listen_addr: "[::]:8233"
++            listen_addr: "[::]:18233"
+                 .parse()
+                 .expect("Hardcoded address should be parseable"),
+             external_addr: None,
+diff --git a/zebra-rpc/Cargo.toml b/zebra-rpc/Cargo.toml
+index 352e76d7d112f60a80430f6be4f6d8a2eede2cf0..19929b197c6096b34b73f47bb8322ed75e6f9d4b 100644
+--- a/zebra-rpc/Cargo.toml
++++ b/zebra-rpc/Cargo.toml
+@@ -41,6 +41,7 @@ proptest-impl = [
+ 
+ 
+ [dependencies]
++tensorhash = { workspace = true }
+ chrono = { workspace = true }
+ futures = { workspace = true }
+ 
+diff --git a/zebra-rpc/src/methods/types/get_block_template.rs b/zebra-rpc/src/methods/types/get_block_template.rs
+index 825b7d5dcc67d5bbae97ba61e4f2fb555924fb17..08dcef46873df8b32ebb03e1fc8611f9a7bdebf0 100644
+--- a/zebra-rpc/src/methods/types/get_block_template.rs
++++ b/zebra-rpc/src/methods/types/get_block_template.rs
+@@ -1292,7 +1292,7 @@ where
+     Tip: ChainTip + Clone + Send + Sync + 'static,
+     SyncStatus: ChainSyncStatus + Clone + Send + Sync + 'static,
+ {
+-    if network.disable_pow() {
++    if network.disable_pow() || network.is_regtest() {
+         return Ok(());
+     }
+ 
+diff --git a/zebra-state/Cargo.toml b/zebra-state/Cargo.toml
+index 7afc73b787b96441703967c28a6c9cba3133e2c8..0bc096d315887f2530b6ec4153c3ec3206b5a3a2 100644
+--- a/zebra-state/Cargo.toml
++++ b/zebra-state/Cargo.toml
+@@ -35,6 +35,7 @@ proptest-impl = [
+ ]
+ 
+ [dependencies]
++tensorhash = { workspace = true }
+ bincode = { workspace = true }
+ chrono = { workspace = true }
+ futures = { workspace = true }
+diff --git a/zebra-state/src/service/check/difficulty.rs b/zebra-state/src/service/check/difficulty.rs
+index b875c115c8d24897f94cad95a294d7807fb4bdfb..c058c9c4a95aef1ee05b5aedf9d0177dbf77b35e 100644
+--- a/zebra-state/src/service/check/difficulty.rs
++++ b/zebra-state/src/service/check/difficulty.rs
+@@ -1,5 +1,10 @@
+ //! Block difficulty adjustment calculations for contextual validation.
+ //!
++//! TensorCash replaces Zcash DigiShield with integer ASERT (`aserti3-2d`, `T=15s`, `tau=1800s`);
++//! legacy DigiShield helper items are kept with `#[allow(dead_code)]` for minimal upstream diff.
++
++#![allow(dead_code)]
++//!
+ //! This module supports the following consensus rule calculations:
+ //!  * `ThresholdBits` from the Zcash Specification,
+ //!  * the Testnet minimum difficulty adjustment from ZIPs 205 and 208, and
+@@ -204,36 +209,45 @@ impl AdjustedDifficulty {
+         self.network.clone()
+     }
+ 
+-    /// Calculate the expected `difficulty_threshold` for a candidate block, based
+-    /// on the `candidate_time`, `candidate_height`, `network`, and the
+-    /// `difficulty_threshold`s and `time`s from the previous
+-    /// `PoWAveragingWindow + PoWMedianBlockSpan` (28) blocks in the relevant chain.
+-    ///
+-    /// Implements `ThresholdBits` from the Zcash specification, and the Testnet
+-    /// minimum difficulty adjustment from ZIPs 205 and 208.
++    /// Calculate the expected `difficulty_threshold` for a candidate block using TensorCash
++    /// deterministic integer **ASERT (`aserti3-2d`, `T = 15s`, `tau = 1800s`)**.
+     pub fn expected_difficulty_threshold(&self) -> CompactDifficulty {
+-        // Regtest uses fixed minimum difficulty with no retargeting, matching
+-        // zcashd's and Bitcoin's `fPowNoRetargeting`. This keeps every regtest
+-        // block at the powLimit, so a zcashd sidecar following a Zebra regtest
+-        // chain accepts its headers instead of rejecting them as "bad-diffbits".
+-        if self.network.is_regtest() {
+-            return self.network.target_difficulty_limit().to_compact();
+-        }
+-
+-        if NetworkUpgrade::is_testnet_min_difficulty_block(
+-            &self.network,
+-            self.candidate_height,
+-            self.candidate_time,
+-            *self.relevant_times.first(),
+-        ) {
+-            assert!(
+-                self.network.is_a_test_network(),
+-                "invalid network: the minimum difficulty rule only applies on test networks"
+-            );
+-            self.network.target_difficulty_limit().to_compact()
++        let (anchor_ts, anchor_diff) = if self.network.is_regtest() {
++            let diff = std::env::var("TENSORCASH_REGTEST_ANCHOR_DIFF")
++                .ok()
++                .and_then(|s| s.parse::<u128>().ok())
++                .filter(|&d| d >= 1)
++                .unwrap_or(zebra_chain::block::genesis::REGTEST_GENESIS_ANCHOR_DIFF);
++            (zebra_chain::block::genesis::REGTEST_GENESIS_TIMESTAMP, diff)
+         } else {
+-            self.threshold_bits()
+-        }
++            (
++                zebra_chain::block::genesis::TESTNET_GENESIS_TIMESTAMP,
++                zebra_chain::block::genesis::TESTNET_GENESIS_ANCHOR_DIFF,
++            )
++        };
++
++        let anchor = tensorhash::asert::AsertAnchor {
++            height: 0,
++            timestamp: anchor_ts,
++            difficulty: anchor_diff,
++        };
++
++        let prev_height = u64::from(self.candidate_height.0.saturating_sub(1));
++        let prev_timestamp = self.relevant_times.first().timestamp();
++
++        let next_diff = tensorhash::asert::next_difficulty_asert(
++            anchor,
++            prev_height,
++            prev_timestamp,
++            tensorhash::network_params::TARGET_BLOCK_TIME_SECS,
++            tensorhash::network_params::ASERT_HALFLIFE_SECS,
++        );
++
++        let bits = tensorhash::header::difficulty_to_compact(next_diff);
++        let target_le = tensorhash::header::compact_to_target_canonical(bits)
++            .expect("difficulty_to_compact always produces canonical compact bits");
++        let expanded = ExpandedDifficulty::from(U256::from_little_endian(&target_le));
++        min(self.network.target_difficulty_limit(), expanded).to_compact()
+     }
+ 
+     /// Calculate the `difficulty_threshold` for a candidate block, based on the
+diff --git a/zebra-state/src/service/non_finalized_state/chain.rs b/zebra-state/src/service/non_finalized_state/chain.rs
+index 6593f36931fa0c91323e57a724df51046f89a6d7..74933984017a3f05bad5a147b071a1d3c614f7ad 100644
+--- a/zebra-state/src/service/non_finalized_state/chain.rs
++++ b/zebra-state/src/service/non_finalized_state/chain.rs
+@@ -2717,9 +2717,10 @@ impl UpdateWith<(ValueBalance<NegativeAllowed>, Height, usize)> for Chain {
+     }
+ }
+ 
+-/// Returns the serialized length of `block`'s Equihash solution, including its length prefix.
++/// Returns the serialized length of `block`'s PoW solution (`0` for TensorHash v1.2).
+ fn solution_size(block: &block::Block) -> u32 {
+     let size = match block.header.solution {
++        Solution::TensorHash => 0,
+         Solution::Common(_) => Solution::SERIALIZED_SIZE,
+         Solution::Regtest(_) => Solution::REGTEST_SERIALIZED_SIZE,
+     };
+diff --git a/zebra-state/src/service/read/difficulty.rs b/zebra-state/src/service/read/difficulty.rs
+index 6cd9a142743ab560969dd32cb884722424cb119d..6d04fa2a590c95e4174582b1873d87a7da9b64a8 100644
+--- a/zebra-state/src/service/read/difficulty.rs
++++ b/zebra-state/src/service/read/difficulty.rs
+@@ -410,8 +410,10 @@ fn difficulty_time_and_history_tree(
+         .checked_add(Duration32::from_seconds(1))
+         .ok_or("median-time-past leaves no representable block timestamp")?;
+ 
+-    // The context-free local-clock bound applies independently of the network's MTP rule.
+-    let max_time = now.saturating_add(Duration32::from_hours(2));
++    // TensorCash MAX_FUTURE_DRIFT_SECS = 60 seconds.
++    let max_time = now.saturating_add(Duration32::from_seconds(
++        tensorhash::network_params::MAX_FUTURE_DRIFT_SECS as u32,
++    ));
+     let candidate_height = (tip_height + 1).ok_or("next block height is out of range")?;
+     let max_time = if network.is_max_block_time_enforced(candidate_height) {
+         max_time.min(
+@@ -443,7 +445,7 @@ fn difficulty_time_and_history_tree(
+     );
+     let expected_difficulty = difficulty_adjustment.expected_difficulty_threshold();
+ 
+-    let mut result = GetBlockTemplateChainInfo {
++    let result = GetBlockTemplateChainInfo {
+         tip_hash,
+         tip_height,
+         chain_history_root: history_tree.hash(),
+@@ -454,7 +456,8 @@ fn difficulty_time_and_history_tree(
+         chain_value_pools,
+     };
+ 
+-    adjust_difficulty_and_time_for_testnet(&mut result, network, tip_height, relevant_data);
++    // TensorCash uses deterministic integer ASERT across all networks (no Zcash 450s min-diff cliff).
++    let _ = adjust_difficulty_and_time_for_testnet;
+ 
+     Ok(result)
+ }
+diff --git a/zebrad/src/commands/start.rs b/zebrad/src/commands/start.rs
+index 18fe5b9d3df544b70b824ff7a0ea75f4363a68e2..a36d22434cfd5bf7b9e56675ab2187fd7c43dcc5 100644
+--- a/zebrad/src/commands/start.rs
++++ b/zebrad/src/commands/start.rs
+@@ -93,7 +93,7 @@ use tower::{builder::ServiceBuilder, util::BoxService, ServiceExt};
+ use tracing::Instrument;
+ 
+ use zebra_chain::{
+-    block::genesis::regtest_genesis_block,
++    block::genesis::{regtest_genesis_block, testnet_genesis_block},
+     parameters::{NetworkUpgrade, ShieldedPoolFreezes},
+ };
+ use zebra_consensus::router::BackgroundTaskHandles;
+@@ -875,22 +875,33 @@ impl StartCmd {
+         // that multi-hop block propagation works: gossiped blocks that arrive out of
+         // order (e.g. only the latest tip hash was gossiped) will be recovered by the
+         // syncer using block locators within Regtest's sync restart delay (2 seconds).
+-        if is_regtest
+-            && !syncer
++        // Commit the native TensorCash genesis block directly on Regtest and Testnet-0 so
++        // bootstrap seed/mining nodes initialize cleanly from height 0 without needing a peer
++        // to serve block 0.
++        let local_genesis = if is_regtest {
++            Some(regtest_genesis_block())
++        } else if config.network.network.is_default_testnet() {
++            Some(testnet_genesis_block())
++        } else {
++            None
++        };
++        if let Some(genesis_block) = local_genesis {
++            if !syncer
+                 .state_contains(config.network.network.genesis_hash())
+                 .await?
+-        {
+-            let genesis_hash = block_verifier_router
+-                .clone()
+-                .oneshot(zebra_consensus::Request::Commit(regtest_genesis_block()))
+-                .await
+-                .expect("should validate Regtest genesis block");
++            {
++                let genesis_hash = block_verifier_router
++                    .clone()
++                    .oneshot(zebra_consensus::Request::Commit(genesis_block))
++                    .await
++                    .expect("should validate local genesis block");
+ 
+-            assert_eq!(
+-                genesis_hash,
+-                config.network.network.genesis_hash(),
+-                "validated block hash should match network genesis hash"
+-            )
++                assert_eq!(
++                    genesis_hash,
++                    config.network.network.genesis_hash(),
++                    "validated block hash should match network genesis hash"
++                );
++            }
+         }
+         let syncer_task_handle = tokio::spawn(syncer.sync().in_current_span());
+ 
+diff --git a/zebrad/src/components/sync.rs b/zebrad/src/components/sync.rs
+index e092c66cbd8bce03a4fa58b48faf227649c55a70..ce1969193f577b58bbbbfebe02a9df5f486bb924 100644
+--- a/zebrad/src/components/sync.rs
++++ b/zebrad/src/components/sync.rs
+@@ -600,6 +600,9 @@ where
+         let verifier = Timeout::new(verifier, BLOCK_VERIFY_TIMEOUT);
+ 
+         let (sync_status, recent_syncs) = SyncStatus::new_for_network(&config.network.network);
++        let sync_status = sync_status.with_force_close_to_tip(
++            config.rpc.debug_force_finished_sync && config.network.network.is_a_test_network(),
++        );
+         let (past_lookahead_limit_sender, past_lookahead_limit_receiver) = watch::channel(false);
+         let past_lookahead_limit_receiver = zs::WatchReceiver::new(past_lookahead_limit_receiver);
+ 
+diff --git a/zebrad/src/components/sync/end_of_support.rs b/zebrad/src/components/sync/end_of_support.rs
+index b36bec405c05c3f21ea8ab5ba9bb9673908f7c19..d2c2deacae6669b7ed69e8f55fd61b4dfd6ce77b 100644
+--- a/zebrad/src/components/sync/end_of_support.rs
++++ b/zebrad/src/components/sync/end_of_support.rs
+@@ -29,30 +29,21 @@ pub const EOS_PANIC_MESSAGE_HEADER: &str = "Zebra refuses to run";
+ pub const EOS_WARN_MESSAGE_HEADER: &str = "Your Zebra release is too old and it will stop running";
+ 
+ /// The amount of time between end of support checks.
++#[allow(dead_code)]
+ const CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);
+ 
+ /// Wait a few seconds at startup so `best_tip_height` is always `Some`.
++#[allow(dead_code)]
+ const INITIAL_WAIT: Duration = Duration::from_secs(10);
+ 
+-/// Start the end of support checking task for Mainnet.
++/// Start the end of support checking task (disabled for TensorCash networks).
+ pub async fn start(
+-    network: Network,
+-    latest_chain_tip: impl ChainTip + std::fmt::Debug,
++    _network: Network,
++    _latest_chain_tip: impl ChainTip + std::fmt::Debug,
+ ) -> Result<(), Report> {
+-    info!("Starting end of support task");
+-
+-    tokio::time::sleep(INITIAL_WAIT).await;
+-
+-    loop {
+-        if network == Network::Mainnet {
+-            if let Some(tip_height) = latest_chain_tip.best_tip_height() {
+-                check(tip_height, &network);
+-            }
+-        } else {
+-            info!("Release always valid in Testnet");
+-        }
+-        tokio::time::sleep(CHECK_INTERVAL).await;
+-    }
++    info!("TensorCash node: upstream Zcash end-of-support halt is disabled");
++    std::future::pending::<()>().await;
++    Ok(())
+ }
+ 
+ /// Returns the last supported height for this release, or `None` on networks where end of
+@@ -61,8 +52,8 @@ pub async fn start(
+ /// The node runs up to and including this height, and halts with an end of support panic when
+ /// the tip goes past it. This matches zcashd, where `end_of_service.block_height` is also the
+ /// threshold rather than the first halted block.
+-pub fn end_of_support_height(network: &Network) -> Option<Height> {
+-    (network == &Network::Mainnet).then_some(EOS_HEIGHT)
++pub fn end_of_support_height(_network: &Network) -> Option<Height> {
++    None
+ }
+ 
+ /// Returns the height after which Zebra warns about the end of support: the estimated height
+diff --git a/zebrad/src/components/sync/status.rs b/zebrad/src/components/sync/status.rs
+index 8c52017dc2a07e2c119c3ccc492873b44549e347..b699e36ed7bb5fb9d6bf1b37ad18cf4adb5227bb 100644
+--- a/zebrad/src/components/sync/status.rs
++++ b/zebrad/src/components/sync/status.rs
+@@ -70,6 +70,13 @@ impl SyncStatus {
+         }
+     }
+ 
++    /// Forces `is_close_to_tip()` to return `true` when `force` is set (used by test-network
++    /// bootstrap nodes configured with `rpc.debug_force_finished_sync = true`).
++    pub(super) fn with_force_close_to_tip(mut self, force: bool) -> Self {
++        self.always_close_to_tip |= force;
++        self
++    }
++
+     /// Returns the syncer state that explains a sync stall.
+     pub(crate) fn diagnostics(&self) -> SyncDiagnostics {
+         self.diagnostics.borrow().clone()

@@ -1,0 +1,28 @@
+[Unit]
+Description=Send Nulrix seed heartbeat
+Wants=network-online.target
+After=network-online.target tensorcash-zebrad.service
+
+[Service]
+Type=oneshot
+User=tensorcash
+Group=tensorcash
+Environment=TC_NODE_ID=seed1-us
+Environment="TC_NODE_REGION=US"
+Environment=TC_ZEBRAD_RPC_URL=http://127.0.0.1:28232/
+Environment=TC_HEARTBEAT_URL=https://testnet.nulrix.org/v1/internal/heartbeat
+Environment=TC_HEARTBEAT_KEY_FILE=/etc/tensorcash/heartbeat.hmac
+ExecStart=/opt/tensorcash/bin/tensorcash-heartbeat.py
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+UMask=0077
+
+[Install]
+# Triggered by the timer; not enabled directly.

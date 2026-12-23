@@ -1,0 +1,63 @@
+{
+  "funded": {
+    "address": "tmUxTRcmiNKaW1FXt7wpwf6cAhdNP8TUjRj",
+    "balance_zat": 10257489502,
+    "immature_zat": 9957456021,
+    "spendable_zat": 300033481,
+    "tip_height": 102
+  },
+  "transfers": [
+    {
+      "txid": "487bde80f4246f7c614993f0ecd298d5331cc84e2a7a603c815184d28e61a897",
+      "fee_zat": 2000,
+      "amount_zat": 25000,
+      "tip_height": 102,
+      "destination": "tmCSMbjvTkbFkuwgcAynuAKSoogkuY4CAPJ",
+      "estimate_immature_zat": 9957456021,
+      "kind": "p2pkh",
+      "block_height": 103,
+      "a_before": 10257489502,
+      "a_after": 10257462502,
+      "b_before": 0,
+      "b_after": 25000
+    },
+    {
+      "txid": "4f11dc7d7bf67c8673111102a9b69ce51112390a2dcbaa20689ec6f34b8d4e0e",
+      "fee_zat": 2000,
+      "amount_zat": 37000,
+      "tip_height": 103,
+      "destination": "textest1rhslytalk4xeymy3u8wqjz4rk9j7sj9rzk0dr7",
+      "estimate_immature_zat": 9857422539,
+      "kind": "tex",
+      "block_height": 104,
+      "a_before": 10257462502,
+      "a_after": 10257423502,
+      "b_before": 25000,
+      "b_after": 62000
+    }
+  ],
+  "history": {
+    "address": "tmCSMbjvTkbFkuwgcAynuAKSoogkuY4CAPJ",
+    "txs": [
+      {
+        "amount_zat": 37000,
+        "confirmations": 1,
+        "direction": "in",
+        "height": 104,
+        "txid": "4f11dc7d7bf67c8673111102a9b69ce51112390a2dcbaa20689ec6f34b8d4e0e"
+      },
+      {
+        "amount_zat": 25000,
+        "confirmations": 2,
+        "direction": "in",
+        "height": 103,
+        "txid": "487bde80f4246f7c614993f0ecd298d5331cc84e2a7a603c815184d28e61a897"
+      }
+    ]
+  },
+  "ports_released": [
+    38632,
+    38633,
+    18680
+  ]
+}

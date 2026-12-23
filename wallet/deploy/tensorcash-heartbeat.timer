@@ -1,0 +1,11 @@
+[Unit]
+Description=Run TensorCash seed heartbeat every 15 seconds
+
+[Timer]
+OnBootSec=10s
+OnUnitActiveSec=15s
+AccuracySec=2s
+Unit=tensorcash-heartbeat.service
+
+[Install]
+WantedBy=timers.target

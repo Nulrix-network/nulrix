@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="Nulrix (NLRX): GPU-mined Proof-of-Work Layer-1 (Nulrix PoW v1.2) with browser-native Ironwood privacy (Halo 2).">
+  <title>Nulrix (NLRX) | Proof-of-Work Layer-1</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/status.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="#top">
+        <img class="brand-mark" src="/favicon.svg" alt="" width="28" height="28">
+        <span class="brand-name">Nulrix</span>
+        <span class="badge mono">NLRX</span>
+      </a>
+      <nav class="nav" aria-label="Primary navigation">
+        <a href="#architecture">Architecture</a>
+        <a href="#tokenomics">Tokenomics</a>
+        <a href="#testnet">Testnet-0</a>
+        <a href="#roadmap">Roadmap</a>
+        <a href="#verify">Verify</a>
+        <span class="nav-sep" aria-hidden="true"></span>
+        <a class="nav-ext" href="https://testnet.nulrix.org">Explorer</a>
+        <a class="nav-ext" href="https://github.com/Nulrix-network/nulrix">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top" class="wrap">
+    <section class="hero" aria-labelledby="hero-title">
+      <div id="live-status" class="status-bar" role="status" aria-live="polite">
+        <span id="status-dot" class="status-dot ok" aria-hidden="true"></span>
+        <span id="status-text" class="mono">Testnet-0: Live (M3.2)</span>
+        <a class="status-link mono" href="https://testnet.nulrix.org">testnet.nulrix.org</a>
+      </div>
+
+      <p class="hero-kicker mono">Nulrix (NLRX) · Nulrix PoW v1.2 · Browser-Native Ironwood Privacy (Halo 2)</p>
+      <h1 id="hero-title">Mine with your existing NVIDIA Tensor Core GPU (Volta, Turing, Ampere, Ada)</h1>
+      <p class="lead">
+        GPU-mined Proof-of-Work Layer-1 (<span class="mono">Nulrix PoW v1.2</span>) with browser-native
+        Ironwood privacy (<span class="mono">Halo 2</span>). Point a CUDA GPU at the public Testnet-0 Stratum pool
+        with zero seed phrase on the rig and <span class="mono">0%</span> reference miner dev fee.
+      </p>
+
+      <div class="cta-row">
+        <a class="btn primary" href="#quickstart">Start mining</a>
+        <a class="btn" href="https://testnet.nulrix.org">Open Explorer &amp; Leaderboard</a>
+        <a class="btn" href="https://github.com/Nulrix-network/nulrix/releases/tag/m3.2-testnet0">Releases &amp; Wallet (m3.2-testnet0)</a>
+        <a class="btn" href="https://github.com/Nulrix-network/nulrix/blob/main/docs/POOL_INTEGRATION.md">Pool Integration Guide</a>
+      </div>
+
+      <ul class="facts" aria-label="Key protocol parameters">
+        <li class="fact"><strong class="mono">0% Premine</strong><span class="muted small">Genesis mints 0</span></li>
+        <li class="fact"><strong class="mono">15s ASERT</strong><span class="muted small">Integer aserti3-2d</span></li>
+        <li class="fact"><strong class="mono">0% Miner Dev Fee</strong><span class="muted small">MIT OR Apache-2.0</span></li>
+        <li class="fact"><strong class="mono">Halo 2 in Browser</strong><span class="muted small">Local WASM prover</span></li>
+      </ul>
+
+      <div class="card hero-bench" aria-label="Measured GPU benchmarks">
+        <div class="hero-bench-head">
+          <span class="strong small">Measured GPU Benchmarks (Kernel Ceiling vs Live Stratum)</span>
+          <a class="link small" href="https://github.com/Nulrix-network/nulrix/blob/main/LAUNCH.md#3-tested-gpu-hardware-tables">Full methodology &amp; tables in LAUNCH.md</a>
+        </div>
+        <div class="table-wrap">
+          <table class="spec-table compact-table">
+            <thead>
+              <tr>
+                <th scope="col">Mode</th>
+                <th scope="col">GPU / Arch</th>
+                <th scope="col" class="num">Measured Speed</th>
+                <th scope="col">Verification &amp; Telemetry</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><span class="mode-tag mono">Kernel Ceiling</span></td>
+                <td>CMP 50HX (<span class="mono">sm_75</span>)</td>
+                <td class="num mono">1.579 M nonces/s</td>
+                <td class="muted small">102.7 W indicative NVML, 9/9 bit-exact vectors</td>
+              </tr>
+              <tr>
+                <td><span class="mode-tag mono">Kernel Ceiling</span></td>
+                <td>RTX 3080 (<span class="mono">sm_86</span>) / RTX 4060 Ti (<span class="mono">sm_89</span>)</td>
+                <td class="num mono">4.576 / 5.183 M nonces/s</td>
+                <td class="muted small">168.9 W / 124.7 W NVML, 9/9 bit-exact vectors</td>
+              </tr>
+              <tr>
+                <td><span class="mode-tag mono">Kernel Ceiling</span></td>
+                <td>RTX 4070 (<span class="mono">sm_89</span>)</td>
+                <td class="num mono">7.256 M nonces/s</td>
+                <td class="muted small">179.7 W indicative NVML, 9/9 bit-exact vectors</td>
+              </tr>
+              <tr>
+                <td><span class="mode-tag live mono">Live Stratum</span></td>
+                <td>Tesla V100 32GB (<span class="mono">sm_70</span>) / RTX 4070 (<span class="mono">sm_89</span>)</td>
+                <td class="num mono">1.739 / 5.849 M nonces/s</td>
+                <td class="muted small">V100: 13.29 s to 1st share, 48h WAN soak (0 orphans); RTX 4070: M3.1 RC3 LAN</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="hero-notes">
+        <p class="hero-note small muted" id="demo-video-note">
+          <strong class="strong">90-second unedited demo:</strong> publishing with M3.2 release (verify
+          <span class="mono">RELEASE_SIGNERS</span> and mine first accepted share on
+          <span class="mono">pool.testnet.nulrix.org:3333</span>).
+        </p>
+        <p class="hero-note warn-note small" id="audit-status">
+          No independent audit yet (internal developer self-audit only; external consensus audit planned before Mainnet M4).
+        </p>
+      </div>
+    </section>
+
+    <section id="architecture" class="section" aria-labelledby="h-arch">
+      <div class="section-head">
+        <h2 id="h-arch">Architecture</h2>
+        <p class="muted small">Consensus, privacy, and node components verified in Testnet-0 (M3.2).</p>
+      </div>
+      <div class="grid-3">
+        <article class="card">
+          <h3>Nulrix PoW v1.2</h3>
+          <p>
+            Memory-hard and INT8 tensor compute proof-of-work
+            (<span class="mono">D=1024, R=8, B=512, EPOCH_BLOCKS=16,384, LC=64 MiB, K_MIX=128</span>).
+          </p>
+          <ul class="detail-list small muted">
+            <li>Open-source zero-spill CUDA miner (<span class="mono">MIT OR Apache-2.0</span>, <span class="mono">0%</span> dev fee).</li>
+            <li><span class="mono">9/9</span> Rust==Python==CUDA bit-exact verification vectors.</li>
+            <li>Testnet-0 internal crate and CLI binaries keep the legacy <span class="mono">tensorhash_*</span> naming from early development; full internal rename is scheduled for Mainnet (M4).</li>
+          </ul>
+        </article>
+
+        <article class="card">
+          <h3>Ironwood Privacy (Halo 2)</h3>
+          <p>
+            Non-custodial Chrome extension (<span class="mono">Nulrix Wallet v0.2.1</span>). Private keys remain in
+            the wallet; Halo 2 proofs are generated locally in the browser and broadcast with the transaction.
+          </p>
+          <ul class="detail-list small muted">
+            <li><span class="mono">MAX_IRONWOOD_ACTIONS_PER_BLOCK = 128</span>.</li>
+            <li><span class="mono">~109 MB/day</span> worst-case compact sync bandwidth at <span class="mono">15s</span> blocks.</li>
+          </ul>
+        </article>
+
+        <article class="card">
+          <h3>Deterministic L1</h3>
+          <p>
+            <span class="mono">Zebra v8.0.1</span> fork using integer <span class="mono">ASERT</span>
+            (<span class="mono">aserti3-2d</span>, <span class="mono">T=15s</span>, <span class="mono">tau=1800s</span>).
+          </p>
+          <ul class="detail-list small muted">
+            <li>Pure Nakamoto heaviest cumulative chainwork (no hard finality claims).</li>
+            <li>48h multi-node WAN soak-tested across Epoch 0 -&gt; Epoch 1 rollover (block <span class="mono">16,384</span>).</li>
+          </ul>
+        </article>
+      </div>
+    </section>
+
+    <section id="tokenomics" class="section" aria-labelledby="h-tokenomics">
+      <div class="section-head">
+        <h2 id="h-tokenomics">Fair Launch &amp; Tokenomics</h2>
+        <p class="muted small">Consensus emission rules and explicit fee separation.</p>
+      </div>
+
+      <div class="card table-wrap">
+        <table class="spec-table">
+          <thead>
+            <tr>
+              <th scope="col">Parameter</th>
+              <th scope="col">Specification</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">Premine / ICO / VC</th>
+              <td><span class="mono">0%</span> (Genesis block <span class="mono">height == 0</span> mints <span class="mono">0</span>)</td>
+            </tr>
+            <tr>
+              <th scope="row">Fee Separation</th>
+              <td>
+                <strong>Reference Miner Dev Fee:</strong> <span class="mono">0%</span>.
+                <strong>Pool Fee:</strong> set independently by each pool operator.
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Block Time</th>
+              <td><span class="mono">15s</span> (<span class="mono">5,760</span> blocks/day, <span class="mono">2,102,400</span> blocks/year)</td>
+            </tr>
+            <tr>
+              <th scope="row">14-Day Slow-Start</th>
+              <td>Blocks <span class="mono">1..=80,640</span>, linear ramp <span class="mono">1.0 -&gt; 10.0 NLRX</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Halving &amp; Tail</th>
+              <td>
+                Every <span class="mono">3</span> years (<span class="mono">6,307,200</span> blocks):
+                <span class="mono">10 -&gt; 5 -&gt; 2.5 -&gt; 1.25 -&gt; 0.625 NLRX</span>, then
+                <span class="mono">0.5 NLRX/block</span> perpetual tail floor
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Protocol Dev Fund (Stepped Sunset)</th>
+              <td>
+                Transparent 2-of-3 multisig: Year 1 <span class="mono">7.50%</span>, Year 2 <span class="mono">6.25%</span>,
+                Year 3 <span class="mono">5.00%</span>, permanently <span class="mono">0.00%</span> starting at block
+                <span class="mono">6,307,201</span>. Exact consensus cap across blocks <span class="mono">1..=6,307,200</span>:
+                <strong class="mono">3,914,783.99957665 NLRX</strong>
+                (<span class="mono">391,478,399,957,665 tatoshi</span>).
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="testnet" class="section" aria-labelledby="h-testnet">
+      <div class="section-head">
+        <h2 id="h-testnet">Testnet-0 Incentives <span class="muted mono">(up to 25,000 NLRX)</span></h2>
+        <p class="muted small">Funded solely from the post-genesis Year 1 Protocol Dev Fund (2-of-3 multisig): NO premine, NO genesis allocation, NO extra emission; team hardware excluded.</p>
+      </div>
+
+      <div class="two-col">
+        <div class="card table-wrap">
+          <table class="spec-table">
+            <thead>
+              <tr>
+                <th scope="col">Track</th>
+                <th scope="col" class="num">Allocation</th>
+                <th scope="col">Scope</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">Track A (Miners)</th>
+                <td class="num mono">13,250 NLRX</td>
+                <td>Difficulty-weighted work on public Testnet-0 mining (cap <span class="mono">1,325 NLRX</span> per address)</td>
+              </tr>
+              <tr>
+                <th scope="row">Track B (Nodes &amp; Independent Pools)</th>
+                <td class="num mono">7,750 NLRX</td>
+                <td>
+                  Public nodes, GPU matrix, and <span class="mono">3 x 1,000 NLRX</span> pool grants for verifiably
+                  independent operators (separate operator, public Stratum plus status/payout page or API; separate
+                  ASN is a diagnostic signal rather than a hard requirement), <span class="mono">72h+</span> continuous
+                  uptime, and verifiable real accepted shares (manual anti-Sybil review)
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">Track C (Wallet, Shielded UX &amp; Bug Bounty)</th>
+                <td class="num mono">4,000 NLRX</td>
+                <td>Ironwood shielded testing, wallet UX reports, and security disclosures</td>
+              </tr>
+            </tbody>
+          </table>
+          <p class="muted small" id="incentive-rules">
+            Closing rules: announced cutoff height/UTC with a frozen SHA-256 registry and a 7-day appeal window. Paid
+            from the post-genesis Year 1 Protocol Dev Fund (2-of-3 multisig) in 4 equal monthly tranches of 25%,
+            starting within 30 days after Mainnet genesis once Dev Fund outputs mature (no premine, no extra emission;
+            no payouts if Mainnet does not launch; pre-reset snapshots carried over on emergency reset).
+          </p>
+        </div>
+
+        <aside id="quickstart" class="card quickstart" aria-label="Testnet-0 quickstart">
+          <h3>Keyless Mining Quick Start</h3>
+          <p class="muted small">
+            No seed phrase or private key is needed on the mining rig. Pass only your public Testnet-0
+            <span class="mono">t</span>-address in <span class="mono">--worker</span>:
+          </p>
+          <pre class="code-block mono"><code>./tensorhash_miner --stratum pool.testnet.nulrix.org:3333 --worker 'YOUR_TM_ADDRESS.rig1' --device 0 --streams 4</code></pre>
+          <dl class="kv">
+            <dt>Public Stratum (TCP / TLS)</dt>
+            <dd class="mono break">stratum+tcp://pool.testnet.nulrix.org:3333 (TLS :3443)</dd>
+            <dt>Explorer, Pools &amp; Leaderboard</dt>
+            <dd><a class="link mono" href="https://testnet.nulrix.org">https://testnet.nulrix.org</a></dd>
+          </dl>
+          <p class="muted small">
+            Testnet-0 coins (<span class="mono">tNLRX</span>) have no value. Do not reuse Testnet-0 seeds on Mainnet.
+          </p>
+        </aside>
+      </div>
+    </section>
+
+    <section id="roadmap" class="section" aria-labelledby="h-roadmap">
+      <div class="section-head">
+        <h2 id="h-roadmap">Roadmap</h2>
+        <p class="muted small">Milestone progression from PoW specification to Mainnet genesis.</p>
+      </div>
+      <div class="grid-4">
+        <article class="card roadmap-card">
+          <div class="roadmap-head">
+            <span class="mono strong">M0-M2</span>
+            <span class="pill done">Done</span>
+          </div>
+          <p class="small muted">
+            Nulrix PoW v1.2, ASERT adversarial audit, zero-spill CUDA miner, Zebra v8.0.1 fork, multi-node regtest.
+          </p>
+        </article>
+
+        <article class="card roadmap-card">
+          <div class="roadmap-head">
+            <span class="mono strong">M3.2</span>
+            <span class="pill live">Live</span>
+          </div>
+          <p class="small muted">
+            Public Testnet-0, public Stratum pool, Nulrix Wallet v0.2.1 (Chrome WASM), signed releases (<span class="mono">ssh-keygen -Y</span>).
+          </p>
+        </article>
+
+        <article class="card roadmap-card">
+          <div class="roadmap-head">
+            <span class="mono strong">M3.3</span>
+            <span class="pill next">Next</span>
+          </div>
+          <p class="small muted">
+            Independent third-party pools, external review of Zebra consensus diff, AMD ROCm/WMMA miner, external L2 verifiable-compute broker pilot.
+          </p>
+        </article>
+
+        <article class="card roadmap-card">
+          <div class="roadmap-head">
+            <span class="mono strong">M4</span>
+            <span class="pill planned">Planned</span>
+          </div>
+          <p class="small muted">
+            Fair-launch Mainnet with publicly announced UTC genesis, live Bitcoin block hash commitment, and full internal crate/CLI rename.
+          </p>
+        </article>
+      </div>
+    </section>
+
+    <section id="verify" class="section" aria-labelledby="h-verify">
+      <div class="section-head">
+        <h2 id="h-verify">Verification &amp; Trust</h2>
+        <p class="muted small">Verify every release artifact against the committed OpenSSH Ed25519 signer list before running binaries.</p>
+      </div>
+
+      <div class="card verify-card">
+        <div class="verify-meta small">
+          <span><strong>Signing Identity:</strong> <span class="mono">release@nulrix.org</span></span>
+          <span><strong>Ed25519 Fingerprint:</strong> <span class="mono break">SHA256:8x+ff3ULJkwSvSgXhcqbWCKU8MX5UGCJdF19Fys1wV8</span></span>
+        </div>
+        <pre class="code-block mono"><code>ssh-keygen -Y verify -f RELEASE_SIGNERS -I release@nulrix.org -n file -s SHA256SUMS.sig &lt; SHA256SUMS
+sha256sum -c SHA256SUMS</code></pre>
+        <nav class="verify-links small" aria-label="Verification and documentation links">
+          <a class="link" href="https://github.com/Nulrix-network/nulrix">GitHub</a>
+          <a class="link" href="https://testnet.nulrix.org">Explorer &amp; Pools (testnet.nulrix.org)</a>
+          <a class="link" href="https://github.com/Nulrix-network/nulrix/blob/main/LAUNCH.md">Launch Record &amp; Hardware</a>
+          <a class="link" href="https://github.com/Nulrix-network/nulrix/blob/main/docs/INCIDENTS.md">Status &amp; Incidents</a>
+          <a class="link" href="https://github.com/Nulrix-network/nulrix/blob/main/SECURITY.md">SECURITY.md</a>
+          <a class="link mono" href="mailto:security@nulrix.org">security@nulrix.org</a>
+          <a class="link" href="https://github.com/Nulrix-network/nulrix/blob/main/RELEASE_SIGNERS">RELEASE_SIGNERS</a>
+          <a class="link" href="https://github.com/Nulrix-network/nulrix/blob/main/docs/POOL_INTEGRATION.md">Pool Guide</a>
+        </nav>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-inner muted small">
+      <span>Nulrix (NLRX) · License: <span class="mono">MIT OR Apache-2.0</span></span>
+      <span>Based on Zcash Foundation Zebra v8.0.1 (<span class="mono">MIT OR Apache-2.0</span>)</span>
+    </div>
+  </footer>
+</body>
+</html>

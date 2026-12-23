@@ -1,0 +1,35 @@
+[package]
+name = "tensorcash-wallet-core"
+version = "0.2.1"
+edition = "2024"
+license = "MIT"
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+bip39 = { version = "=2.2.2", features = ["zeroize"] }
+bip32 = { version = "=0.6.0", features = ["alloc"] }
+bls12_381 = "0.9"
+hex = "0.4"
+jubjub = "0.11"
+incrementalmerkletree = { version = "=0.9.2", features = ["legacy-api"] }
+orchard = { version = "=0.17.0", default-features = false, features = ["std", "circuit"] }
+rand_chacha = "0.10"
+rand_core = "0.10"
+sapling = { package = "sapling-crypto", version = "=0.10.0", default-features = false }
+secp256k1 = { version = "=0.33.1", default-features = false, features = ["alloc"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = { version = "=0.10.9", default-features = false }
+zcash_address = "=0.15.0"
+zcash_note_encryption = "=0.5.1"
+zcash_primitives = { version = "=0.32.0", default-features = false, features = ["std", "circuits", "transparent-inputs", "non-standard-fees"] }
+zcash_protocol = "=0.12.0"
+zcash_transparent = { version = "=0.13.0", features = ["transparent-inputs"] }
+zeroize = "1"
+zip32 = "=0.3.0"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.4", features = ["wasm_js"] }
+wasm-bindgen = "=0.2.114"

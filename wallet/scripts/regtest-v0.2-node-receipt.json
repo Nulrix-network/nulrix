@@ -1,0 +1,71 @@
+{
+  "funded": {
+    "address": "tmUxTRcmiNKaW1FXt7wpwf6cAhdNP8TUjRj",
+    "balance_zat": 10257489502,
+    "immature_zat": 9957456021,
+    "spendable_zat": 300033481,
+    "tip_height": 102
+  },
+  "transfers": [
+    {
+      "txid": "9684715e008ee185851e2dde08f185597abc502a6968e0d70bb0c3ee9b8b300e",
+      "block_height": 103,
+      "fee_zat": 3000,
+      "change_zat": 99969321,
+      "amount_zat": 50000,
+      "raw_bytes": 9396,
+      "mode": "shield",
+      "root": "9b2591ebf32f1ad15c16d8a7cc0eb3f97d8bcec8162d2d2d73a3985866d7b12b",
+      "tree_size": 2,
+      "block_hash": "691ddca01a59a830b693c2d349226ecbd999f13c8942e106b1b7028e591b3c06",
+      "a_shielded_zat": 50000,
+      "memo": "shield-v02-test"
+    },
+    {
+      "txid": "6da681d3c0a1d837c7ec2ac1348f32b408994880e99a1442b3712937dc229d8c",
+      "block_height": 104,
+      "fee_zat": 2000,
+      "change_zat": 28000,
+      "amount_zat": 20000,
+      "raw_bytes": 9188,
+      "mode": "private",
+      "root": "596f4fbc04ad89787acad9c1e6cb45f4843c3e66d4780354c82a176566fd942a",
+      "tree_size": 4,
+      "block_hash": "787fbaedc05493eb71ef5ce0c0f63480ac0937413a65ec97d2027c8171a0712e",
+      "a_shielded_zat": 28000,
+      "b_shielded_zat": 20000,
+      "a_internal_change_zat": 28000,
+      "memo": "private-ironwood-v7"
+    },
+    {
+      "txid": "21fe97afcf01ad289301a111873e7687c8f03bce5d508b3c29ecf5b76d02b86d",
+      "block_height": 105,
+      "fee_zat": 3000,
+      "change_zat": 7000,
+      "amount_zat": 10000,
+      "raw_bytes": 9239,
+      "mode": "unshield",
+      "root": "6b371366a127cb7930d70cfaa01d6042d9f9a0ac390ab79aa145dcd74dc4951a",
+      "tree_size": 6,
+      "block_hash": "d2e62f1d5d1dd50929bb53f8447a9dda8c5191fb264daa060f6256b58a0901e2",
+      "a_shielded_zat": 28000,
+      "b_shielded_zat": 7000,
+      "a_internal_change_zat": 28000,
+      "b_transparent_zat": 10000
+    }
+  ],
+  "wasm": {
+    "node": "v24.22.1",
+    "wasm_bytes": 3268670,
+    "peak_process_rss_kib": 213632,
+    "proving_key_cold_ms": 12989.8,
+    "shield_ms": 30980.18,
+    "private_ms": 30891,
+    "unshield_ms": 30862.21
+  },
+  "ports_released": [
+    38732,
+    38733,
+    18780
+  ]
+}

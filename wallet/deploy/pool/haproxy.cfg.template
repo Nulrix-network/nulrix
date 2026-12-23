@@ -1,0 +1,28 @@
+global
+    log /dev/log local0
+    maxconn 512
+    user haproxy
+    group haproxy
+    daemon
+
+defaults
+    log global
+    mode tcp
+    option tcplog
+    timeout connect 5s
+    timeout client 180s
+    timeout server 180s
+    option tcpka
+
+frontend public_stratum
+    bind :3333
+    # This PEM must contain the certificate chain AND its private key.
+    bind :3443 ssl crt /etc/haproxy/certs/pool1.example.invalid.pem ssl-min-ver TLSv1.2
+    stick-table type ip size 100k expire 5m store conn_cur,conn_rate(10s),gpc0
+    tcp-request connection track-sc0 src
+    tcp-request connection silent-drop if { sc_conn_cur(0) gt 12 }
+    tcp-request connection silent-drop if { sc_conn_rate(0) gt 25 }
+    default_backend tensorcash_pool
+
+backend tensorcash_pool
+    server pool 127.0.0.1:13333 maxconn 256

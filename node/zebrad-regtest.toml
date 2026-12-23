@@ -1,0 +1,23 @@
+# TensorCash Regtest configuration for patched Zebra v8.0.1 (`zebrad`).
+# Usage:
+#   RUSTUP_TOOLCHAIN=stable ./node/zebra/target/release/zebrad --config ./node/zebrad-regtest.toml start
+# Optional env vars:
+#   TENSORCASH_REGTEST_ANCHOR_DIFF=262144   # raise initial Regtest ASERT difficulty for V100 GPU testing
+#   TENSORCASH_REGTEST_TINY=1               # switch PoW to Params::TINY for fast CPU-only tests
+
+[network]
+network = "Regtest"
+listen_addr = "127.0.0.1:38233"
+
+[state]
+cache_dir = "/tmp/tensorcash-regtest-state"
+ephemeral = false
+
+[rpc]
+listen_addr = "127.0.0.1:38232"
+enable_cookie_auth = false
+
+[mining]
+# Standard Regtest transparent address for coinbase payout
+miner_address = "tmJymvcUCn1ctbghvTJpXBwHiMEB8P6wxNV"
+extra_coinbase_data = "TensorCash-Regtest"

@@ -1,0 +1,76 @@
+{
+  "funded": {
+    "address": "tmUxTRcmiNKaW1FXt7wpwf6cAhdNP8TUjRj",
+    "balance_zat": 10257489502,
+    "immature_zat": 9957456021,
+    "spendable_zat": 300033481,
+    "tip_height": 102
+  },
+  "transfers": [
+    {
+      "txid": "fb6dc354657a8e1d6ada015dc0be61058c0f01f69df812ca450c9c9330d4f210",
+      "fee_zat": 3000,
+      "popup_closed_while_proving": true,
+      "chromium_job_ms": 33695.08,
+      "chromium_prove_ms": 32194.1,
+      "block_height": 103,
+      "change_zat": 99969321,
+      "amount_zat": 50000,
+      "mode": "shield",
+      "root": "b5adb266f2b70ae10b80bef4c26a72034e085fe27b441a733e48eb1a0c78fe3d",
+      "tree_size": 2,
+      "block_hash": "9ae6babe0e48fc133e62d99e8aab5616bd016095468a58a414127efbafeedb11",
+      "a_shielded_zat": 50000,
+      "memo": "shield-v02-test"
+    },
+    {
+      "txid": "85b15cc2667d84da57d42e62e4e1b3cde5b25937acce41f19bb13616a1438079",
+      "fee_zat": 2000,
+      "popup_closed_while_proving": true,
+      "chromium_job_ms": 32330.51,
+      "chromium_prove_ms": 32226.1,
+      "block_height": 104,
+      "change_zat": 28000,
+      "amount_zat": 20000,
+      "mode": "private",
+      "root": "233c932489240d7213e8d979b1287de605812e800837d13060990d2241f7920d",
+      "tree_size": 4,
+      "block_hash": "98246fdc23408f5f4aec8a92fac1bf5be73599eb838c5dc066df03a2d222897f",
+      "a_shielded_zat": 28000,
+      "b_shielded_zat": 20000,
+      "a_internal_change_zat": 28000,
+      "memo": "private-ironwood-v7"
+    },
+    {
+      "txid": "b4813a7e07f327603d200ccc60b63182d83e443ef66ae36fc4759a7f4ab5ce91",
+      "fee_zat": 3000,
+      "popup_closed_while_proving": true,
+      "chromium_job_ms": 32327.35,
+      "chromium_prove_ms": 32230.5,
+      "block_height": 105,
+      "change_zat": 7000,
+      "amount_zat": 10000,
+      "mode": "unshield",
+      "root": "d9cea59c0aeaafc6a958c3fd60c32427a9426f4ff38d6673df4c20e63da83e34",
+      "tree_size": 6,
+      "block_hash": "8dd9b76869e6658b375283530ad7938f5b69b3aba29354d483b5bfa257e159f2",
+      "a_shielded_zat": 28000,
+      "b_shielded_zat": 7000,
+      "a_internal_change_zat": 28000,
+      "b_transparent_zat": 10000
+    }
+  ],
+  "wasm": {
+    "node": "v24.22.1",
+    "wasm_bytes": 3268670,
+    "chromium_cold_warmup_ms": 13557.21,
+    "chromium_cold_proving_key_ms": 13264,
+    "chromium": "147.0.7727.15",
+    "node_harness_peak_rss_kib": 189428
+  },
+  "ports_released": [
+    38732,
+    38733,
+    18780
+  ]
+}

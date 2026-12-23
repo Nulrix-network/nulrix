@@ -1,0 +1,14 @@
+**/target/
+build/
+__pycache__/
+*.o
+*.cubin
+*.ptx
+*.log
+*.bin
+
+/tmp/
+/dist/
+/miner/cuda/tensorhash_miner
+/node/zebra/target/
+/node/zebra/

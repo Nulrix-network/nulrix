@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="referrer" content="no-referrer">
+  <title>Nulrix Testnet-0</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="wrap top-inner">
+      <div class="brand">
+        <h1>Nulrix</h1>
+        <span id="net-badge" class="badge">Nulrix Testnet-0</span>
+        <span id="stage-label" class="muted small"></span>
+      </div>
+      <div class="status">
+        <span id="health-pill" class="pill big warn" role="status" aria-live="polite">STALE</span>
+        <span id="health-detail" class="muted small">loading…</span>
+        <span class="muted small refresh">Refresh in <span id="refresh-countdown" class="mono">10 s</span></span>
+        <button id="refresh-btn" type="button" class="btn small">Refresh</button>
+      </div>
+      <form id="search-form" class="search" role="search" autocomplete="off">
+        <label class="offscreen" for="search-input">Search by height, hash, txid or address</label>
+        <input id="search-input" type="search" inputmode="text" maxlength="128" spellcheck="false" autocapitalize="off"
+               placeholder="Height / block hash / txid / tm… / utest1…">
+        <button type="submit" class="btn primary">Search</button>
+      </form>
+    </div>
+    <p id="search-error" class="wrap error small" role="alert" hidden></p>
+  </header>
+
+  <main class="wrap">
+    <noscript><p class="error">This dashboard needs JavaScript (no third-party scripts are loaded).</p></noscript>
+    <p id="error-banner" class="banner" role="alert" hidden></p>
+
+    <nav class="tabs" aria-label="Dashboard views">
+      <a id="tab-overview" class="tab" href="/" aria-current="page">Overview</a>
+      <a id="tab-pools" class="tab" href="#pools">Pools</a>
+      <a id="tab-rewards" class="tab" href="#rewards">Rewards (25,000)</a>
+    </nav>
+
+    <div id="overview-view">
+
+    <section aria-labelledby="h-kpi">
+      <h2 id="h-kpi" class="offscreen">Network summary</h2>
+      <div class="kpis">
+        <article class="card kpi">
+          <h3>Height</h3>
+          <p id="kpi-height" class="kpi-value mono">-</p>
+          <p id="kpi-height-sub" class="muted small mono">-</p>
+        </article>
+        <article class="card kpi">
+          <h3>Epoch</h3>
+          <p id="kpi-epoch" class="kpi-value">-</p>
+          <div id="epoch-bar" class="bar" role="progressbar" aria-label="Epoch progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="epoch-bar-fill" class="bar-fill"></div></div>
+          <p id="kpi-epoch-sub" class="muted small">-</p>
+        </article>
+        <article class="card kpi">
+          <h3>ASERT difficulty</h3>
+          <p id="kpi-diff" class="kpi-value mono">-</p>
+          <p id="kpi-diff-sub" class="muted small mono">-</p>
+        </article>
+        <article class="card kpi">
+          <h3>Est. network speed</h3>
+          <p id="kpi-speed" class="kpi-value mono">-</p>
+          <p id="kpi-speed-sub" class="muted small">-</p>
+        </article>
+        <article class="card kpi">
+          <h3>Avg block time</h3>
+          <p id="kpi-avg" class="kpi-value mono">-</p>
+          <p id="kpi-avg-sub" class="muted small">-</p>
+        </article>
+        <article class="card kpi">
+          <h3>Ironwood shielded notes</h3>
+          <p id="kpi-iron" class="kpi-value mono">-</p>
+          <p id="kpi-iron-sub" class="muted small mono">-</p>
+        </article>
+      </div>
+    </section>
+
+    <section aria-labelledby="h-seeds">
+      <h2 id="h-seeds">Seed nodes &amp; charts</h2>
+      <div id="seed-list" class="seeds"><p class="muted">Loading…</p></div>
+      <div class="charts">
+        <figure class="card chart">
+          <figcaption>Block spacing <span class="muted small">(last 120 blocks)</span></figcaption>
+          <div id="chart-spacing"><p class="empty muted">Loading…</p></div>
+        </figure>
+        <figure class="card chart">
+          <figcaption>ASERT difficulty <span class="muted small">(last 120 blocks)</span></figcaption>
+          <div id="chart-diff"><p class="empty muted">Loading…</p></div>
+        </figure>
+      </div>
+    </section>
+
+    <section class="two-col" aria-labelledby="h-blocks">
+      <div>
+        <h2 id="h-blocks">Recent blocks</h2>
+        <div class="card table-wrap">
+          <table class="blocks">
+            <thead>
+              <tr>
+                <th scope="col">Height</th>
+                <th scope="col">Age</th>
+                <th scope="col" class="hide-sm">Hash</th>
+                <th scope="col" class="num">Txs</th>
+                <th scope="col" class="num hide-sm">Spacing</th>
+                <th scope="col" class="num hide-sm">Size</th>
+                <th scope="col" class="num">Ironwood</th>
+              </tr>
+            </thead>
+            <tbody id="blocks-body"></tbody>
+          </table>
+          <p id="blocks-status" class="muted small pad">Loading…</p>
+        </div>
+      </div>
+      <aside aria-labelledby="h-connect">
+        <h2 id="h-connect">Connect</h2>
+        <div class="card connect">
+          <div id="connect-list"></div>
+          <ul class="trust-list small">
+            <li><strong>Privacy &amp; keys:</strong> Private keys remain in the wallet; Halo 2 proofs are generated locally in the browser and broadcast with the transaction.</li>
+            <li><strong>Created on your device:</strong> keys and 24-word seed stay inside local browser WASM/storage; Halo 2 proofs are generated locally in browser WASM.</li>
+            <li><strong>Signed where you review it:</strong> transfers and Testnet-0 claims are signed locally after you check recipient and fee.</li>
+            <li><strong>Relayed, not held:</strong> the gateway only serves compact chain data and broadcasts signed bytes.</li>
+          </ul>
+          <p class="disclaimer small">
+            No independent audit yet (internal developer self-audit only; external consensus audit planned before Mainnet M4).
+            Testnet-0 is an experimental test network. Coins have no value, the chain may be reset or
+            restarted at any time, and nothing here is financial advice. Do not reuse mainnet keys.
+          </p>
+        </div>
+      </aside>
+    </section>
+    </div>
+
+    <div id="pools-view" hidden>
+      <section aria-labelledby="h-pools">
+        <h2 id="h-pools">Testnet-0 Public Mining Pools</h2>
+        <div class="card pool-invite">
+          <strong>Operate an independent Testnet-0 pool</strong>
+          <p class="muted">
+            Integrate TensorHash Stratum with
+            <a class="link mono" href="https://github.com/Nulrix-network/nulrix/blob/main/docs/POOL_INTEGRATION.md" rel="noopener noreferrer" target="_blank">docs/POOL_INTEGRATION.md</a>.
+            Independent pool operator bonus: <strong>1,000 NLRX × 3</strong> slots in Track B.
+          </p>
+        </div>
+        <p id="pools-summary" class="muted small"></p>
+        <div class="card table-wrap">
+          <table class="pools-table">
+            <thead>
+              <tr>
+                <th scope="col">Pool</th>
+                <th scope="col">Stratum</th>
+                <th scope="col" class="num">Fee</th>
+                <th scope="col" class="num">Blocks (7d)</th>
+                <th scope="col" class="num">Last Block</th>
+                <th scope="col">Coinbase Address</th>
+                <th scope="col">Status</th>
+              </tr>
+            </thead>
+            <tbody id="pools-body"></tbody>
+          </table>
+          <p id="pools-empty" class="muted small pad">Loading pools…</p>
+        </div>
+      </section>
+    </div>
+
+    <div id="rewards-view" hidden>
+      <section aria-labelledby="h-rewards">
+        <h2 id="h-rewards">Testnet-0 Rewards &amp; Pool</h2>
+        <div class="card program-banner">
+          <div>
+            <strong id="reward-total">25,000 NLRX</strong>
+            <p class="muted">Year 1 Protocol Dev Fund · <span id="reward-dev-share">1.61%</span> · team hardware excluded</p>
+            <p class="muted small">Paid from the post-genesis Year 1 Protocol Dev Fund (2-of-3 multisig) in 4 equal monthly tranches of 25%, starting within 30 days after Mainnet genesis once Dev Fund outputs mature (no premine, no extra emission; no payouts if Mainnet does not launch; pre-reset snapshots carried over on emergency reset).</p>
+          </div>
+          <button id="miner-copy" class="btn primary" type="button">Copy miner command</button>
+          <code id="miner-command" class="mono break">./tensorhash_miner --stratum pool.testnet.nulrix.org:3333 --worker 'YOUR_TM_ADDRESS.rig1' --streams 4</code>
+        </div>
+        <div class="kpis reward-kpis">
+          <article class="card kpi"><h3>Pool status</h3><p id="pool-status" class="kpi-value">-</p><p id="pool-age" class="muted small">Snapshot age -</p></article>
+          <article class="card kpi"><h3>Active workers</h3><p id="pool-workers" class="kpi-value">-</p></article>
+          <article class="card kpi"><h3>Estimated pool speed</h3><p id="pool-speed" class="kpi-value">-</p></article>
+          <article class="card kpi"><h3>Share difficulty</h3><p id="pool-diff" class="kpi-value mono">-</p></article>
+          <article class="card kpi"><h3>Mainchain blocks</h3><p id="pool-blocks" class="kpi-value">-</p></article>
+          <article class="card kpi"><h3>Stratum endpoint</h3><p id="pool-host" class="kpi-value mono break">-</p></article>
+        </div>
+      </section>
+      <section aria-labelledby="h-track-a">
+        <div class="row between"><h2 id="h-track-a">Track A · GPU Mining Work (13,250 NLRX)</h2><label class="filter-label">Filter address <input id="rewards-filter" type="search" maxlength="128" placeholder="tm…"></label></div>
+        <p id="track-a-summary" class="muted small"></p><p id="track-a-warning" class="note" hidden></p>
+        <div class="card table-wrap"><table><thead><tr>
+          <th><button id="sort-rank" class="sort-btn" data-sort="rank" type="button">Rank</button></th><th><button id="sort-address" class="sort-btn" data-sort="address" type="button">Address</button></th><th><button id="sort-work" class="sort-btn" data-sort="work" type="button">Difficulty-weighted work</button></th><th><button id="sort-percent" class="sort-btn" data-sort="percent" type="button">% work</button></th><th><button id="sort-sqrt" class="sort-btn" data-sort="sqrt" type="button">√part weight</button></th><th><button id="sort-speed" class="sort-btn" data-sort="speed" type="button">15m speed</button></th><th><button id="sort-rigs" class="sort-btn" data-sort="rigs" type="button">Active rigs</button></th><th><button id="sort-reward" class="sort-btn" data-sort="reward" type="button">Est. NLRX</button></th>
+        </tr></thead><tbody id="track-a-body"></tbody></table><p id="track-a-empty" class="muted small pad">No leaderboard data available.</p></div>
+        <p id="track-a-meta" class="muted small"></p>
+      </section>
+      <section class="reward-tracks">
+        <article class="card"><h2>Track B · Independent infrastructure &amp; GPU matrix (7,750 NLRX)</h2><p id="track-b-summary" class="muted small"></p><div id="track-b-slots"></div><div class="table-wrap"><table><thead><tr><th>Category</th><th>Contributor</th><th>Reward</th></tr></thead><tbody id="track-b-entries"></tbody></table></div></article>
+        <article class="card"><h2>Track C · Privacy testing &amp; bug bounty (4,000 NLRX)</h2><p id="track-c-summary" class="muted small"></p><div id="track-c-slots"></div><div class="table-wrap"><table><thead><tr><th>Category</th><th>Contributor</th><th>Reward</th></tr></thead><tbody id="track-c-entries"></tbody></table></div></article>
+      </section>
+      <section aria-labelledby="claim-title"><h2 id="claim-title">Mainnet claim · fresh seed required</h2><div class="card"><ol class="claim-steps"><li>Install Chrome Wallet <strong>v0.2.1</strong> and create a brand-new Mainnet wallet with a fresh seed.</li><li>Open Settings → <strong>Sign Testnet-0 Claim</strong>; sign using your Testnet-0 wallet key.</li><li>Never restore or reuse your Testnet-0 seed for Mainnet funds. Submit the signed claim receipt against the published snapshot.</li></ol><ul class="trust-list small"><li><strong>Privacy &amp; keys:</strong> Private keys remain in the wallet; Halo 2 proofs are generated locally in the browser and broadcast with the transaction.</li><li><strong>Created on your device:</strong> keys and 24-word seed stay inside local browser WASM/storage; Halo 2 proofs are generated locally in browser WASM.</li><li><strong>Signed where you review it:</strong> transfers and Testnet-0 claims are signed locally after you check recipient and fee.</li><li><strong>Relayed, not held:</strong> the gateway only serves compact chain data and broadcasts signed bytes.</li></ul></div></section>
+    </div>
+  </main>
+
+  <footer class="wrap foot muted small">
+    <span id="footer-updated">Not updated yet</span>
+    <button id="footer-build" type="button" class="link mono small" hidden></button>
+    <span>Nulrix Testnet-0 · read-only public explorer</span>
+  </footer>
+
+  <div id="modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" hidden>
+    <div id="modal-backdrop" class="backdrop"></div>
+    <div class="drawer">
+      <div class="drawer-head">
+        <h2 id="modal-title">Details</h2>
+        <button id="modal-close" type="button" class="btn small" aria-label="Close">Close ✕</button>
+      </div>
+      <div id="modal-body" class="drawer-body"></div>
+    </div>
+  </div>
+</body>
+</html>

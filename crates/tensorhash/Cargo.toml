@@ -1,0 +1,22 @@
+[package]
+name = "tensorhash"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Reference implementation, LWMA-1, emission schedule, and Stratum devnet pool for TensorCash"
+
+[[bin]]
+name = "tensorhash_cli"
+path = "src/main.rs"
+
+[[bin]]
+name = "tensorcash_pool"
+path = "src/pool_main.rs"
+
+[dependencies]
+blake3 = "1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

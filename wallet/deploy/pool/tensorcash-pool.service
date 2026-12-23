@@ -1,0 +1,26 @@
+[Unit]
+Description=TensorCash Testnet-0 Stratum backend (pool1 only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=tensorcash
+Group=tensorcash
+StateDirectory=tensorcash-pool
+StateDirectoryMode=0750
+UMask=0027
+ExecStart=/opt/tensorcash/bin/tensorcash_pool --node-rpc 127.0.0.1:28232 --bind 127.0.0.1:13333 --http 127.0.0.1:13334 --share-diff 8388608 --max-connections 256 --max-verify-inflight 3 --max-conns-per-ip 0 --require-testnet-p2pkh --journal /var/lib/tensorcash-pool/ledger.jsonl
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

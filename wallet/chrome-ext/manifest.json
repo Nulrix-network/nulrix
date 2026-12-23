@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "Nulrix Wallet",
+  "version": "0.2.1",
+  "description": "Non-custodial Nulrix wallet (V7 / ZIP-248 with shielded Ironwood). Keys never leave this browser.",
+  "minimum_chrome_version": "116",
+  "action": {
+    "default_title": "Nulrix Wallet",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "permissions": ["storage", "offscreen"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "host_permissions": [
+    "http://127.0.0.1/*",
+    "http://localhost/*",
+    "https://*/*"
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'; form-action 'none'; img-src 'self' data:; style-src 'self'; connect-src 'self' http://127.0.0.1:* http://localhost:* https:"
+  }
+}

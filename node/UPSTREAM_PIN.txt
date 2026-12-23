@@ -1,0 +1,5 @@
+url=https://github.com/ZcashFoundation/zebra.git
+tag=v8.0.1
+tag_object=94396120db52fddb4a4f1f412d3ad131a389faae
+commit=ffb797028f9559fe330ee87f40d23068174cd834
+cargo_lock_sha256=46dc891b1f89aa3ca33cd5943191f8a1a2231dd97e61adaadb4e7b933212488a

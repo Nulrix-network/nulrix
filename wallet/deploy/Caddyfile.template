@@ -1,0 +1,118 @@
+{
+	acme_ca https://acme-v02.api.letsencrypt.org/directory
+	servers {
+		protocols h1 h2
+	}
+}
+
+www.{$NULRIX_SITE_HOST:nulrix.org} {
+	redir https://{$NULRIX_SITE_HOST:nulrix.org}{uri} 308
+}
+
+{$NULRIX_SITE_HOST:nulrix.org} {
+	root * /var/www/nulrix-site
+
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+
+	# Expose only the read-only network overview on the root domain.
+	# Wallet API, pools, rewards, and internal endpoints stay strictly on testnet.nulrix.org.
+	@public_status {
+		method GET
+		path /v1/network/overview
+	}
+	@blocked_api path /v1/*
+	route {
+		handle @public_status {
+			reverse_proxy 127.0.0.1:18080 {
+				header_up X-Real-IP {remote_host}
+			}
+		}
+		handle @blocked_api {
+			respond 404
+		}
+		handle {
+			file_server
+		}
+	}
+}
+
+http://testnet.nulrix.org {
+	# Never redirect a signed POST (or any heartbeat-path variant) across schemes.
+	@internal_path path /v1/internal/heartbeat* /v1/internal/pool-snapshot*
+	handle @internal_path {
+		respond 404
+	}
+	handle {
+		redir https://testnet.nulrix.org{uri} 308
+	}
+}
+
+testnet.nulrix.org {
+	root * /var/www/tensorcash-dashboard
+
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+
+	# Match the heartbeat path and every suffix/trailing-slash variant before
+	# the public API handler. Only the exact seed1 address may reach the API.
+	@heartbeat_path path /v1/internal/heartbeat*
+	@trusted_heartbeat {
+		path /v1/internal/heartbeat*
+		remote_ip {$TENSORCASH_SEED1_IP:94.183.184.218}
+	}
+	# Set one fixed pool1 egress IP in Caddy's service environment before launch.
+	# The documentation address default leaves the endpoint closed in production.
+	@pool_snapshot path /v1/internal/pool-snapshot*
+	@trusted_pool_snapshot {
+		path /v1/internal/pool-snapshot
+		remote_ip {$TENSORCASH_POOL1_IP:192.0.2.1/32}
+	}
+	@api path /v1/*
+	# Preserve allowlist and rejection precedence over generic /v1/* routing.
+	route {
+		handle @trusted_heartbeat {
+			reverse_proxy 127.0.0.1:18080 {
+				header_up X-Real-IP {remote_host}
+			}
+		}
+		handle @heartbeat_path {
+			respond 404
+		}
+
+		handle @trusted_pool_snapshot {
+			reverse_proxy 127.0.0.1:18080 {
+				header_up X-Real-IP {remote_host}
+			}
+		}
+		handle @pool_snapshot {
+			respond 404
+		}
+
+		handle @api {
+			reverse_proxy 127.0.0.1:18080 {
+				header_up X-Real-IP {remote_host}
+			}
+		}
+
+		handle {
+			@spa_page path /rewards /rewards/ /pools /pools/
+			rewrite @spa_page /index.html
+			file_server
+		}
+	}
+}

@@ -1,0 +1,15 @@
+{
+  "pools": [
+    {
+      "id": "official-pool1",
+      "name": "Nulrix Official Testnet-0 Pool",
+      "official": true,
+      "website": "https://testnet.nulrix.org",
+      "stratum_tcp": "pool.testnet.nulrix.org:3333",
+      "stratum_tls": "pool.testnet.nulrix.org:3443",
+      "fee_pct": 0.0,
+      "coinbase_address": "tmK7E6ySKsGV5DNUyLt68DqMCnxEUaAVpiL",
+      "miner_url": "https://github.com/Nulrix-network/nulrix"
+    }
+  ]
+}
