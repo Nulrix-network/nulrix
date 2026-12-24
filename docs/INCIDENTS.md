@@ -59,7 +59,7 @@ This file is the public engineering log of operational events, faults, restarts,
 
 - **Impact (UTC):** Block production on Testnet-0 paused for about 33 minutes (`2026-12-24 16:04–16:37 UTC`) between heights `22,136` and `22,137`. The V100 miner kept running; no forks or pool ledger loss were observed.
 - **Cause and recovery:** On `pool1`, the first `submitblock` hit the 15-second RPC read timeout during cold Epoch 1 DAG initialization. The pool had already marked the parent as submitted, so `SKIP-SIBLING` suppressed later candidates until `tensorcash-pool` was restarted. Block `22,137` was accepted at `16:37:44 UTC`.
-- **Follow-up:** The pool now suppresses siblings only after `SUBMIT-OK` or a definitive `duplicate`, allows another candidate after a 2-second cooldown on unsuccessful or inconclusive outcomes, and uses a 120-second read timeout for `submitblock` only. The timeout-to-next-candidate path is covered by a regression test; the pool fix is separate from the `m3.2-testnet0-p1` release.
+- **Follow-up:** The pool now suppresses siblings only after `SUBMIT-OK` or a definitive `duplicate`, allows another candidate after a 2-second cooldown on unsuccessful or inconclusive outcomes, and uses a 120-second read timeout for `submitblock` only. A dedicated submission worker and bounded, non-blocking queue keep Stratum responsive during that wait. The timeout-to-next-candidate path is covered by a regression test; the pool fix is separate from the `m3.2-testnet0-p1` release.
 
 ## Template for Future Incidents
 

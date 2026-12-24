@@ -49,6 +49,7 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 const WRITE_TIMEOUT_SECS: u64 = 10;
 const MAX_CONSECUTIVE_INVALID: u32 = 16;
 const SUBMIT_RETRY_COOLDOWN: Duration = Duration::from_secs(2);
+const BLOCK_SUBMIT_QUEUE_CAPACITY: usize = 1;
 
 type RpcParent = (u64, [u8; 32]);
 
@@ -62,40 +63,57 @@ enum RpcParentState {
 #[derive(Default)]
 struct RpcBlockSubmissions(Mutex<HashMap<RpcParent, RpcParentState>>);
 
+#[derive(Debug, PartialEq, Eq)]
+enum QueueBlockError {
+    Parent(RpcParentState),
+    Full,
+    Disconnected,
+}
+
 impl RpcBlockSubmissions {
-    fn try_submit(
+    fn try_enqueue<T>(
         &self,
         parent: RpcParent,
-        now: impl Fn() -> Instant,
-        submit: impl FnOnce() -> Result<SubmitOutcome, String>,
-    ) -> Result<Result<SubmitOutcome, String>, RpcParentState> {
-        {
-            let mut parents = self.0.lock().unwrap();
-            let started = now();
-            if parents.len() > 64 {
-                let min_height = parent.0.saturating_sub(16);
-                parents.retain(|(height, _), state| match *state {
-                    RpcParentState::InFlight => true,
-                    RpcParentState::Accepted => *height >= min_height,
-                    RpcParentState::RetryAfter(until) => until > started,
-                });
-            }
-            if let Some(&state) = parents.get(&parent) {
-                if !matches!(state, RpcParentState::RetryAfter(until) if started >= until) {
-                    return Err(state);
-                }
-            }
-            parents.insert(parent, RpcParentState::InFlight);
+        now: Instant,
+        tx: &SyncSender<T>,
+        candidate: T,
+    ) -> Result<(), QueueBlockError> {
+        let mut parents = self.0.lock().unwrap();
+        if parents.len() > 64 {
+            let min_height = parent.0.saturating_sub(16);
+            parents.retain(|(height, _), state| match *state {
+                RpcParentState::InFlight => true,
+                RpcParentState::Accepted => *height >= min_height,
+                RpcParentState::RetryAfter(until) => until > now,
+            });
         }
+        if let Some(&state) = parents.get(&parent) {
+            if !matches!(state, RpcParentState::RetryAfter(until) if now >= until) {
+                return Err(QueueBlockError::Parent(state));
+            }
+        }
+        // The worker can receive immediately, but cannot complete or cancel
+        // the reservation before this non-blocking send installs it.
+        match tx.try_send(candidate) {
+            Ok(()) => {
+                parents.insert(parent, RpcParentState::InFlight);
+                Ok(())
+            }
+            Err(TrySendError::Full(_)) => Err(QueueBlockError::Full),
+            Err(TrySendError::Disconnected(_)) => Err(QueueBlockError::Disconnected),
+        }
+    }
 
-        // Do not hold a lock during RPC. Only a definitive response suppresses future siblings.
-        let result = submit();
-        let state = match &result {
+    fn complete(&self, parent: RpcParent, now: Instant, result: &Result<SubmitOutcome, String>) {
+        let state = match result {
             Ok(SubmitOutcome::Accepted | SubmitOutcome::Duplicate) => RpcParentState::Accepted,
-            _ => RpcParentState::RetryAfter(now() + SUBMIT_RETRY_COOLDOWN),
+            _ => RpcParentState::RetryAfter(now + SUBMIT_RETRY_COOLDOWN),
         };
         self.0.lock().unwrap().insert(parent, state);
-        Ok(result)
+    }
+
+    fn cancel(&self, parent: RpcParent) {
+        self.0.lock().unwrap().remove(&parent);
     }
 }
 
@@ -110,6 +128,16 @@ struct Job {
     share_diff: u128,
     block_diff: u128,
     rpc_template: Option<Arc<BlockTemplate>>,
+}
+
+struct RpcBlockCandidate {
+    job: Job,
+    worker: String,
+    nonce: u64,
+    found_at: i64,
+    block_id: [u8; 32],
+    pow_hex: String,
+    verify_us: u64,
 }
 
 /// Self-contained local regtest block producer using canonical 116-byte `TensorHashHeader`s.
@@ -287,6 +315,7 @@ struct PoolContext {
     share_diff: u128,
     local_work: LocalRegtestWorkSource,
     rpc_client: Option<Arc<ZebraRpcClient>>,
+    rpc_submit_tx: Option<SyncSender<RpcBlockCandidate>>,
     rpc_poll_kick: Option<SyncSender<()>>,
     // Serialize fetch -> apply -> broadcast across the poller and post-submit refresh.
     rpc_refresh: Mutex<()>,
@@ -513,6 +542,152 @@ fn reconcile_rpc_chain_status(ctx: &PoolContext, rpc: &ZebraRpcClient) {
             .blocks_mainchain
             .store(mainchain, Ordering::Relaxed);
         ctx.stats.blocks_orphaned.store(orphaned, Ordering::Relaxed);
+    }
+}
+
+fn run_rpc_submitter(
+    ctx: Arc<PoolContext>,
+    rpc: Arc<ZebraRpcClient>,
+    rx: Receiver<RpcBlockCandidate>,
+) {
+    while let Ok(candidate) = rx.recv() {
+        submit_rpc_block(&ctx, &rpc, candidate);
+    }
+}
+
+fn submit_rpc_block(ctx: &PoolContext, rpc: &ZebraRpcClient, candidate: RpcBlockCandidate) {
+    let RpcBlockCandidate {
+        job,
+        worker,
+        nonce,
+        found_at,
+        block_id,
+        pow_hex,
+        verify_us,
+    } = candidate;
+    let parent_key = (job.height, job.header_template.prev_block_id);
+    // A queued candidate may have been superseded while the worker was busy.
+    let current_parent = {
+        let st = ctx.chain.read().unwrap();
+        (st.height, st.prev_block_id)
+    };
+    let Some(tpl) = job
+        .rpc_template
+        .as_ref()
+        .filter(|_| parent_key == current_parent)
+    else {
+        ctx.rpc_submissions.cancel(parent_key);
+        return;
+    };
+
+    let block_hex = tpl.assemble_block_hex(nonce);
+    let solved_bid_hex = to_hex(&block_id);
+    ctx.stats.blocks_submitted.fetch_add(1, Ordering::Relaxed);
+    // No Stratum, chain, refresh, ledger, or reservation lock is held over submitblock.
+    let result = rpc.submit_block(&block_hex);
+    ctx.rpc_submissions
+        .complete(parent_key, Instant::now(), &result);
+    match result {
+        Ok(SubmitOutcome::Accepted) => {
+            let split = subsidy_split(job.height);
+            ctx.stats.blocks_submit_ok.fetch_add(1, Ordering::Relaxed);
+            ctx.stats.blocks_found.fetch_add(1, Ordering::Relaxed);
+            {
+                let mut st = ctx.chain.write().unwrap();
+                st.blocks_found += 1;
+                st.total_minted_atomic = st.total_minted_atomic.saturating_add(split.total);
+                st.total_dev_atomic = st.total_dev_atomic.saturating_add(split.dev_fund);
+                st.submitted_rpc_blocks.push((job.height, block_id));
+            }
+            println!(
+                    "[BLOCK-RPC] SUBMIT-OK height={} worker={} nonce={:016x} block_id={}.. pow={}.. reward={:.4} TNC (dev={:.4}) verify={}us",
+                    job.height,
+                    worker,
+                    nonce,
+                    &solved_bid_hex[..12],
+                    &pow_hex[..12],
+                    split.total as f64 / COIN as f64,
+                    split.dev_fund as f64 / COIN as f64,
+                    verify_us
+                );
+
+            // Immediately fetch next template so miners switch within milliseconds
+            let mut next_diff_for_ledger = job.block_diff;
+            for _ in 0..4 {
+                let refresh = ctx.rpc_refresh.lock().unwrap();
+                if let Ok(next_tpl) = rpc.get_block_template() {
+                    if next_tpl.height > job.height
+                        || next_tpl.prev_block_id != job.header_template.prev_block_id
+                    {
+                        next_diff_for_ledger = next_tpl.approx_difficulty();
+                        if let Some((nj, clean)) = apply_rpc_template(ctx, next_tpl) {
+                            broadcast_job(ctx, &nj, clean);
+                        }
+                        break;
+                    }
+                }
+                drop(refresh);
+                thread::sleep(Duration::from_millis(25));
+            }
+            if let Some(ref mut ledger) = *ctx.ledger.lock().unwrap() {
+                if let Err(e) = ledger.record_block(
+                    found_at,
+                    &worker,
+                    &job.job_id,
+                    job.height,
+                    nonce,
+                    job.block_diff,
+                    next_diff_for_ledger,
+                    split.total,
+                    split.dev_fund,
+                    &solved_bid_hex,
+                    &pow_hex,
+                ) {
+                    eprintln!("[ledger] ERROR writing block: {e}");
+                }
+            }
+            if let Some(ref kick) = ctx.rpc_poll_kick {
+                let _ = kick.try_send(());
+            }
+        }
+        Ok(SubmitOutcome::Duplicate | SubmitOutcome::DuplicateInconclusive) => {
+            println!(
+                "[BLOCK-RPC] DUPLICATE height={} worker={} block_id={}..",
+                job.height,
+                worker,
+                &solved_bid_hex[..12]
+            );
+            if let Some(ref kick) = ctx.rpc_poll_kick {
+                let _ = kick.try_send(());
+            }
+        }
+        Ok(SubmitOutcome::Inconclusive) => {
+            println!(
+                "[BLOCK-RPC] INCONCLUSIVE height={} worker={} block_id={}..",
+                job.height,
+                worker,
+                &solved_bid_hex[..12]
+            );
+            if let Some(ref kick) = ctx.rpc_poll_kick {
+                let _ = kick.try_send(());
+            }
+        }
+        Ok(SubmitOutcome::Rejected(reason)) => {
+            ctx.stats.blocks_rejected.fetch_add(1, Ordering::Relaxed);
+            eprintln!(
+                "[BLOCK-RPC] REJECTED height={} worker={} block_id={}.. reason={reason}",
+                job.height,
+                worker,
+                &solved_bid_hex[..12]
+            );
+        }
+        Err(e) => {
+            ctx.stats.blocks_rejected.fetch_add(1, Ordering::Relaxed);
+            eprintln!(
+                "[BLOCK-RPC] SUBMIT ERROR height={} worker={}: {e}",
+                job.height, worker
+            );
+        }
     }
 }
 
@@ -1072,139 +1247,41 @@ fn handle_client(slot: ConnectionSlot, stream: TcpStream, peer: SocketAddr, acce
                     let solved_block_id = solved_hdr.block_id();
                     let solved_bid_hex = to_hex(&solved_block_id);
 
-                    if let (Some(ref rpc), Some(ref tpl)) = (&ctx.rpc_client, &job.rpc_template) {
+                    if let Some(tx) = ctx
+                        .rpc_submit_tx
+                        .as_ref()
+                        .filter(|_| job.rpc_template.is_some())
+                    {
                         let parent_key = (job.height, job.header_template.prev_block_id);
-                        let result = match ctx.rpc_submissions.try_submit(
+                        let candidate = RpcBlockCandidate {
+                            job,
+                            worker: worker.clone(),
+                            nonce,
+                            found_at: now,
+                            block_id: solved_block_id,
+                            pow_hex,
+                            verify_us,
+                        };
+                        match ctx.rpc_submissions.try_enqueue(
                             parent_key,
-                            Instant::now,
-                            || {
-                                let block_hex = tpl.assemble_block_hex(nonce);
-                                ctx.stats.blocks_submitted.fetch_add(1, Ordering::Relaxed);
-                                rpc.submit_block(&block_hex)
-                            },
+                            Instant::now(),
+                            tx,
+                            candidate,
                         ) {
-                            Ok(result) => result,
-                            Err(RpcParentState::Accepted) => {
+                            Ok(())
+                            | Err(QueueBlockError::Parent(
+                                RpcParentState::InFlight | RpcParentState::RetryAfter(_),
+                            )) => {}
+                            Err(QueueBlockError::Parent(RpcParentState::Accepted)) => {
                                 println!(
                                     "[BLOCK-RPC] SKIP-SIBLING height={} worker={} block_id={}.. (already accepted on this parent)",
-                                    job.height,
-                                    worker,
-                                    &solved_bid_hex[..12]
-                                );
-                                continue;
-                            }
-                            Err(RpcParentState::InFlight | RpcParentState::RetryAfter(_)) => {
-                                continue
-                            }
-                        };
-                        match result {
-                            Ok(SubmitOutcome::Accepted) => {
-                                let split = subsidy_split(job.height);
-                                ctx.stats.blocks_submit_ok.fetch_add(1, Ordering::Relaxed);
-                                ctx.stats.blocks_found.fetch_add(1, Ordering::Relaxed);
-                                {
-                                    let mut st = ctx.chain.write().unwrap();
-                                    st.blocks_found += 1;
-                                    st.total_minted_atomic =
-                                        st.total_minted_atomic.saturating_add(split.total);
-                                    st.total_dev_atomic =
-                                        st.total_dev_atomic.saturating_add(split.dev_fund);
-                                    st.submitted_rpc_blocks.push((job.height, solved_block_id));
-                                }
-                                println!(
-                                    "[BLOCK-RPC] SUBMIT-OK height={} worker={} nonce={:016x} block_id={}.. pow={}.. reward={:.4} TNC (dev={:.4}) verify={}us",
-                                    job.height,
-                                    worker,
-                                    nonce,
-                                    &solved_bid_hex[..12],
-                                    &pow_hex[..12],
-                                    split.total as f64 / COIN as f64,
-                                    split.dev_fund as f64 / COIN as f64,
-                                    verify_us
-                                );
-
-                                // Immediately fetch next template so miners switch within milliseconds
-                                let mut next_diff_for_ledger = job.block_diff;
-                                for _ in 0..4 {
-                                    let refresh = ctx.rpc_refresh.lock().unwrap();
-                                    if let Ok(next_tpl) = rpc.get_block_template() {
-                                        if next_tpl.height > job.height
-                                            || next_tpl.prev_block_id
-                                                != job.header_template.prev_block_id
-                                        {
-                                            next_diff_for_ledger = next_tpl.approx_difficulty();
-                                            if let Some((nj, clean)) =
-                                                apply_rpc_template(&ctx, next_tpl)
-                                            {
-                                                broadcast_job(&ctx, &nj, clean);
-                                            }
-                                            break;
-                                        }
-                                    }
-                                    drop(refresh);
-                                    thread::sleep(Duration::from_millis(25));
-                                }
-                                reconcile_rpc_chain_status(&ctx, rpc);
-
-                                if let Some(ref mut ledger) = *ctx.ledger.lock().unwrap() {
-                                    if let Err(e) = ledger.record_block(
-                                        now,
-                                        worker,
-                                        job_id,
-                                        job.height,
-                                        nonce,
-                                        job.block_diff,
-                                        next_diff_for_ledger,
-                                        split.total,
-                                        split.dev_fund,
-                                        &solved_bid_hex,
-                                        &pow_hex,
-                                    ) {
-                                        eprintln!("[ledger] ERROR writing block: {e}");
-                                    }
-                                }
-                                if let Some(ref kick) = ctx.rpc_poll_kick {
-                                    let _ = kick.try_send(());
-                                }
-                            }
-                            Ok(SubmitOutcome::Duplicate | SubmitOutcome::DuplicateInconclusive) => {
-                                println!(
-                                    "[BLOCK-RPC] DUPLICATE height={} worker={} block_id={}..",
-                                    job.height,
-                                    worker,
-                                    &solved_bid_hex[..12]
-                                );
-                                if let Some(ref kick) = ctx.rpc_poll_kick {
-                                    let _ = kick.try_send(());
-                                }
-                            }
-                            Ok(SubmitOutcome::Inconclusive) => {
-                                println!(
-                                    "[BLOCK-RPC] INCONCLUSIVE height={} worker={} block_id={}..",
-                                    job.height,
-                                    worker,
-                                    &solved_bid_hex[..12]
-                                );
-                                if let Some(ref kick) = ctx.rpc_poll_kick {
-                                    let _ = kick.try_send(());
-                                }
-                            }
-                            Ok(SubmitOutcome::Rejected(reason)) => {
-                                ctx.stats.blocks_rejected.fetch_add(1, Ordering::Relaxed);
-                                eprintln!(
-                                    "[BLOCK-RPC] REJECTED height={} worker={} block_id={}.. reason={reason}",
-                                    job.height,
-                                    worker,
-                                    &solved_bid_hex[..12]
+                                    parent_key.0, worker, &solved_bid_hex[..12]
                                 );
                             }
-                            Err(e) => {
-                                ctx.stats.blocks_rejected.fetch_add(1, Ordering::Relaxed);
-                                eprintln!(
-                                    "[BLOCK-RPC] SUBMIT ERROR height={} worker={}: {e}",
-                                    job.height, worker
-                                );
-                            }
+                            Err(e) => eprintln!(
+                                "[BLOCK-RPC] QUEUE ERROR height={} worker={}: {e:?}",
+                                parent_key.0, worker
+                            ),
                         }
                     } else {
                         let mut new_job_to_broadcast: Option<Job> = None;
@@ -1872,6 +1949,12 @@ fn main() {
         .sum::<u128>()
         .min(u64::MAX as u128) as u64;
 
+    let (rpc_submit_tx, rpc_submit_rx) = if rpc_client_opt.is_some() {
+        let (tx, rx) = mpsc::sync_channel(BLOCK_SUBMIT_QUEUE_CAPACITY);
+        (Some(tx), Some(rx))
+    } else {
+        (None, None)
+    };
     let ctx = Arc::new(PoolContext {
         params: profile,
         config: PoolConfig {
@@ -1887,6 +1970,7 @@ fn main() {
         share_diff,
         local_work,
         rpc_client: rpc_client_opt.clone(),
+        rpc_submit_tx,
         rpc_poll_kick: kick_tx_opt,
         rpc_refresh: Mutex::new(()),
         rpc_submissions: RpcBlockSubmissions::default(),
@@ -1936,7 +2020,15 @@ fn main() {
         connected_ips: Mutex::new(HashMap::new()),
     });
 
-    if let (Some(rpc), Some(poll_rx)) = (rpc_client_opt, kick_rx_opt) {
+    if let (Some(rpc), Some(poll_rx), Some(submit_rx)) =
+        (rpc_client_opt, kick_rx_opt, rpc_submit_rx)
+    {
+        let submit_ctx = Arc::clone(&ctx);
+        let submit_rpc = Arc::clone(&rpc);
+        thread::Builder::new()
+            .name("block-rpc-submit".into())
+            .spawn(move || run_rpc_submitter(submit_ctx, submit_rpc, submit_rx))
+            .expect("failed to spawn block RPC submit worker");
         let poll_ctx = Arc::clone(&ctx);
         thread::spawn(move || {
             run_rpc_poller(poll_ctx, rpc, poll_rx, Duration::from_millis(poll_ms))
@@ -1984,68 +2076,75 @@ fn main() {
 #[cfg(test)]
 mod rpc_submission_tests {
     use super::*;
-    use std::cell::Cell;
 
     #[test]
     fn submit_timeout_allows_the_next_sibling_after_cooldown() {
         let submissions = RpcBlockSubmissions::default();
         let parent = (22_137, [42; 32]);
+        let (tx, rx) = mpsc::sync_channel(BLOCK_SUBMIT_QUEUE_CAPACITY);
         let start = Instant::now();
-        let clock = Cell::new(start);
-        let assert_blocked = |expected| {
-            assert_eq!(
-                submissions.try_submit(parent, || clock.get(), || panic!("unexpected sibling RPC")),
-                Err(expected)
-            );
-        };
-
-        let timeout = "RPC read failed: Resource temporarily unavailable (os error 11)";
-        let timed_out_at = start + Duration::from_secs(120);
-        let first = submissions.try_submit(
-            parent,
-            || clock.get(),
-            || {
-                assert_blocked(RpcParentState::InFlight);
-                clock.set(timed_out_at);
-                Err(timeout.to_string())
-            },
-        );
-        assert_eq!(first, Ok(Err(timeout.to_string())));
-
-        let retry_at = timed_out_at + SUBMIT_RETRY_COOLDOWN;
-        clock.set(retry_at - Duration::from_millis(1));
-        assert_blocked(RpcParentState::RetryAfter(retry_at));
-        clock.set(retry_at);
+        assert_eq!(submissions.try_enqueue(parent, start, &tx, 1), Ok(()));
+        assert_eq!(rx.try_recv(), Ok(1));
         assert_eq!(
-            submissions.try_submit(parent, || clock.get(), || Ok(SubmitOutcome::Accepted)),
-            Ok(Ok(SubmitOutcome::Accepted))
+            submissions.try_enqueue(parent, start, &tx, 2),
+            Err(QueueBlockError::Parent(RpcParentState::InFlight))
         );
-        clock.set(retry_at + SUBMIT_RETRY_COOLDOWN);
-        assert_blocked(RpcParentState::Accepted);
+
+        let timed_out_at = start + Duration::from_secs(120);
+        let timeout = Err("RPC read failed: Resource temporarily unavailable (os error 11)".into());
+        submissions.complete(parent, timed_out_at, &timeout);
+        let retry_at = timed_out_at + SUBMIT_RETRY_COOLDOWN;
+        assert_eq!(
+            submissions.try_enqueue(parent, retry_at - Duration::from_millis(1), &tx, 2),
+            Err(QueueBlockError::Parent(RpcParentState::RetryAfter(
+                retry_at
+            )))
+        );
+        assert_eq!(submissions.try_enqueue(parent, retry_at, &tx, 2), Ok(()));
+        assert_eq!(rx.try_recv(), Ok(2));
+        submissions.complete(parent, retry_at, &Ok(SubmitOutcome::Accepted));
+        assert_eq!(
+            submissions.try_enqueue(parent, retry_at + SUBMIT_RETRY_COOLDOWN, &tx, 3),
+            Err(QueueBlockError::Parent(RpcParentState::Accepted))
+        );
     }
 
     #[test]
     fn only_definitive_duplicate_suppresses_siblings() {
         let submissions = RpcBlockSubmissions::default();
         let parent = (1, [1; 32]);
+        let (tx, rx) = mpsc::sync_channel(BLOCK_SUBMIT_QUEUE_CAPACITY);
         let start = Instant::now();
-        assert_eq!(
-            submissions.try_submit(
-                parent,
-                || start,
-                || Ok(SubmitOutcome::DuplicateInconclusive)
-            ),
-            Ok(Ok(SubmitOutcome::DuplicateInconclusive))
-        );
+        assert_eq!(submissions.try_enqueue(parent, start, &tx, 1), Ok(()));
+        assert_eq!(rx.try_recv(), Ok(1));
+        submissions.complete(parent, start, &Ok(SubmitOutcome::DuplicateInconclusive));
         let after = start + SUBMIT_RETRY_COOLDOWN;
+        assert_eq!(submissions.try_enqueue(parent, after, &tx, 2), Ok(()));
+        assert_eq!(rx.try_recv(), Ok(2));
+        submissions.complete(parent, after, &Ok(SubmitOutcome::Duplicate));
         assert_eq!(
-            submissions.try_submit(parent, || after, || Ok(SubmitOutcome::Duplicate)),
-            Ok(Ok(SubmitOutcome::Duplicate))
+            submissions.try_enqueue(parent, after, &tx, 3),
+            Err(QueueBlockError::Parent(RpcParentState::Accepted))
         );
+    }
+
+    #[test]
+    fn full_queue_does_not_reserve_parent() {
+        let submissions = RpcBlockSubmissions::default();
+        let first = (1, [1; 32]);
+        let second = (2, [2; 32]);
+        let (tx, rx) = mpsc::sync_channel(BLOCK_SUBMIT_QUEUE_CAPACITY);
+        let now = Instant::now();
+        assert_eq!(submissions.try_enqueue(first, now, &tx, 1), Ok(()));
         assert_eq!(
-            submissions.try_submit(parent, || after, || panic!("unexpected sibling RPC")),
-            Err(RpcParentState::Accepted)
+            submissions.try_enqueue(second, now, &tx, 2),
+            Err(QueueBlockError::Full)
         );
+        assert_eq!(rx.try_recv(), Ok(1));
+        assert_eq!(submissions.try_enqueue(second, now, &tx, 2), Ok(()));
+        assert_eq!(rx.try_recv(), Ok(2));
+        submissions.cancel(second);
+        assert_eq!(submissions.try_enqueue(second, now, &tx, 3), Ok(()));
     }
 }
 
