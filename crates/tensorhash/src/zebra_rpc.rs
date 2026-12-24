@@ -15,6 +15,8 @@ use crate::header::{compact_to_target_canonical, TensorHashHeader, HEADER_VERSIO
 
 /// Maximum accepted JSON-RPC HTTP response size (`16 MiB` — covers full 2 MB block templates in hex).
 const MAX_RPC_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+/// Leave room for cold DAG initialization and Zebra's submit response window.
+const SUBMIT_BLOCK_READ_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Connection configuration for a `zebrad` JSON-RPC endpoint.
 #[derive(Debug, Clone)]
@@ -163,6 +165,15 @@ impl ZebraRpcClient {
 
     /// Execute a raw JSON-RPC 2.0 POST call and return the parsed `"result"` JSON value.
     fn rpc_call(&self, method: &str, params_json: &str) -> Result<JsonValue, String> {
+        self.rpc_call_with_read_timeout(method, params_json, self.timeout)
+    }
+
+    fn rpc_call_with_read_timeout(
+        &self,
+        method: &str,
+        params_json: &str,
+        read_timeout: Duration,
+    ) -> Result<JsonValue, String> {
         let body = format!(
             "{{\"jsonrpc\":\"2.0\",\"id\":\"tnc\",\"method\":\"{method}\",\"params\":{params_json}}}"
         );
@@ -181,7 +192,9 @@ impl ZebraRpcClient {
 
         let mut stream = TcpStream::connect(&self.host_port)
             .map_err(|e| format!("RPC connect {} failed: {e}", self.host_port))?;
-        let _ = stream.set_read_timeout(Some(self.timeout));
+        stream
+            .set_read_timeout(Some(read_timeout))
+            .map_err(|e| format!("RPC read timeout setup failed: {e}"))?;
         let _ = stream.set_write_timeout(Some(self.timeout));
         let _ = stream.set_nodelay(true);
 
@@ -247,7 +260,8 @@ impl ZebraRpcClient {
     /// Submit a solved canonical block (hex-encoded) via `submitblock`.
     pub fn submit_block(&self, block_hex: &str) -> Result<SubmitOutcome, String> {
         let params = format!("[\"{block_hex}\"]");
-        let res = self.rpc_call("submitblock", &params)?;
+        let res =
+            self.rpc_call_with_read_timeout("submitblock", &params, SUBMIT_BLOCK_READ_TIMEOUT)?;
         Ok(parse_submit_outcome(&res))
     }
 }

@@ -48,6 +48,56 @@ const CLIENT_OUTBOX_CAPACITY: usize = 64;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 const WRITE_TIMEOUT_SECS: u64 = 10;
 const MAX_CONSECUTIVE_INVALID: u32 = 16;
+const SUBMIT_RETRY_COOLDOWN: Duration = Duration::from_secs(2);
+
+type RpcParent = (u64, [u8; 32]);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RpcParentState {
+    InFlight,
+    Accepted,
+    RetryAfter(Instant),
+}
+
+#[derive(Default)]
+struct RpcBlockSubmissions(Mutex<HashMap<RpcParent, RpcParentState>>);
+
+impl RpcBlockSubmissions {
+    fn try_submit(
+        &self,
+        parent: RpcParent,
+        now: impl Fn() -> Instant,
+        submit: impl FnOnce() -> Result<SubmitOutcome, String>,
+    ) -> Result<Result<SubmitOutcome, String>, RpcParentState> {
+        {
+            let mut parents = self.0.lock().unwrap();
+            let started = now();
+            if parents.len() > 64 {
+                let min_height = parent.0.saturating_sub(16);
+                parents.retain(|(height, _), state| match *state {
+                    RpcParentState::InFlight => true,
+                    RpcParentState::Accepted => *height >= min_height,
+                    RpcParentState::RetryAfter(until) => until > started,
+                });
+            }
+            if let Some(&state) = parents.get(&parent) {
+                if !matches!(state, RpcParentState::RetryAfter(until) if started >= until) {
+                    return Err(state);
+                }
+            }
+            parents.insert(parent, RpcParentState::InFlight);
+        }
+
+        // Do not hold a lock during RPC. Only a definitive response suppresses future siblings.
+        let result = submit();
+        let state = match &result {
+            Ok(SubmitOutcome::Accepted | SubmitOutcome::Duplicate) => RpcParentState::Accepted,
+            _ => RpcParentState::RetryAfter(now() + SUBMIT_RETRY_COOLDOWN),
+        };
+        self.0.lock().unwrap().insert(parent, state);
+        Ok(result)
+    }
+}
 
 #[derive(Clone)]
 struct Job {
@@ -118,9 +168,6 @@ struct ChainState {
     worker_shares: HashMap<String, u64>,
     worker_share_work: HashMap<String, u128>,
     last_rpc_fingerprint: Option<(u64, [u8; 32], [u8; 32], u32, u32)>,
-    /// Heights for which a winning block was already submitted on the current parent,
-    /// preventing sibling spam before the node publishes the next template.
-    submitted_rpc_parents: HashSet<(u64, [u8; 32])>,
     /// Blocks accepted by `submitblock`, reconciled against `getblockhash(height)` to distinguish
     /// active best-chain blocks from side-chain / orphaned siblings.
     submitted_rpc_blocks: Vec<(u64, [u8; 32])>,
@@ -243,6 +290,7 @@ struct PoolContext {
     rpc_poll_kick: Option<SyncSender<()>>,
     // Serialize fetch -> apply -> broadcast across the poller and post-submit refresh.
     rpc_refresh: Mutex<()>,
+    rpc_submissions: RpcBlockSubmissions,
     chain: RwLock<ChainState>,
     ledger: Mutex<Option<ShareLedger>>,
     verify_gate: VerifyGate,
@@ -1025,30 +1073,31 @@ fn handle_client(slot: ConnectionSlot, stream: TcpStream, peer: SocketAddr, acce
                     let solved_bid_hex = to_hex(&solved_block_id);
 
                     if let (Some(ref rpc), Some(ref tpl)) = (&ctx.rpc_client, &job.rpc_template) {
-                        // Prevent sibling block spam while waiting for zebrad to publish the next template
                         let parent_key = (job.height, job.header_template.prev_block_id);
-                        let already_submitted = {
-                            let mut st = ctx.chain.write().unwrap();
-                            if st.submitted_rpc_parents.len() > 64 {
-                                let min_h = job.height.saturating_sub(16);
-                                st.submitted_rpc_parents.retain(|(h, _)| *h >= min_h);
+                        let result = match ctx.rpc_submissions.try_submit(
+                            parent_key,
+                            Instant::now,
+                            || {
+                                let block_hex = tpl.assemble_block_hex(nonce);
+                                ctx.stats.blocks_submitted.fetch_add(1, Ordering::Relaxed);
+                                rpc.submit_block(&block_hex)
+                            },
+                        ) {
+                            Ok(result) => result,
+                            Err(RpcParentState::Accepted) => {
+                                println!(
+                                    "[BLOCK-RPC] SKIP-SIBLING height={} worker={} block_id={}.. (already accepted on this parent)",
+                                    job.height,
+                                    worker,
+                                    &solved_bid_hex[..12]
+                                );
+                                continue;
                             }
-                            !st.submitted_rpc_parents.insert(parent_key)
+                            Err(RpcParentState::InFlight | RpcParentState::RetryAfter(_)) => {
+                                continue
+                            }
                         };
-                        if already_submitted {
-                            println!(
-                                "[BLOCK-RPC] SKIP-SIBLING height={} worker={} block_id={}.. (already submitted on this parent)",
-                                job.height,
-                                worker,
-                                &solved_bid_hex[..12]
-                            );
-                            continue;
-                        }
-
-                        // Live Zebra RPC mode: assemble canonical 116B-header block & submit via RPC
-                        let block_hex = tpl.assemble_block_hex(nonce);
-                        ctx.stats.blocks_submitted.fetch_add(1, Ordering::Relaxed);
-                        match rpc.submit_block(&block_hex) {
+                        match result {
                             Ok(SubmitOutcome::Accepted) => {
                                 let split = subsidy_split(job.height);
                                 ctx.stats.blocks_submit_ok.fetch_add(1, Ordering::Relaxed);
@@ -1840,6 +1889,7 @@ fn main() {
         rpc_client: rpc_client_opt.clone(),
         rpc_poll_kick: kick_tx_opt,
         rpc_refresh: Mutex::new(()),
+        rpc_submissions: RpcBlockSubmissions::default(),
         chain: RwLock::new(ChainState {
             height: init_height,
             prev_block_id: init_prev_bid,
@@ -1854,7 +1904,6 @@ fn main() {
             worker_shares: recovered.worker_shares,
             worker_share_work: recovered.worker_share_work,
             last_rpc_fingerprint: init_rpc_fp,
-            submitted_rpc_parents: HashSet::new(),
             submitted_rpc_blocks: Vec::new(),
         }),
         ledger: Mutex::new(ledger_opt),
@@ -1929,6 +1978,74 @@ fn main() {
         {
             eprintln!("[pool] could not spawn client handler: {e}");
         }
+    }
+}
+
+#[cfg(test)]
+mod rpc_submission_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn submit_timeout_allows_the_next_sibling_after_cooldown() {
+        let submissions = RpcBlockSubmissions::default();
+        let parent = (22_137, [42; 32]);
+        let start = Instant::now();
+        let clock = Cell::new(start);
+        let assert_blocked = |expected| {
+            assert_eq!(
+                submissions.try_submit(parent, || clock.get(), || panic!("unexpected sibling RPC")),
+                Err(expected)
+            );
+        };
+
+        let timeout = "RPC read failed: Resource temporarily unavailable (os error 11)";
+        let timed_out_at = start + Duration::from_secs(120);
+        let first = submissions.try_submit(
+            parent,
+            || clock.get(),
+            || {
+                assert_blocked(RpcParentState::InFlight);
+                clock.set(timed_out_at);
+                Err(timeout.to_string())
+            },
+        );
+        assert_eq!(first, Ok(Err(timeout.to_string())));
+
+        let retry_at = timed_out_at + SUBMIT_RETRY_COOLDOWN;
+        clock.set(retry_at - Duration::from_millis(1));
+        assert_blocked(RpcParentState::RetryAfter(retry_at));
+        clock.set(retry_at);
+        assert_eq!(
+            submissions.try_submit(parent, || clock.get(), || Ok(SubmitOutcome::Accepted)),
+            Ok(Ok(SubmitOutcome::Accepted))
+        );
+        clock.set(retry_at + SUBMIT_RETRY_COOLDOWN);
+        assert_blocked(RpcParentState::Accepted);
+    }
+
+    #[test]
+    fn only_definitive_duplicate_suppresses_siblings() {
+        let submissions = RpcBlockSubmissions::default();
+        let parent = (1, [1; 32]);
+        let start = Instant::now();
+        assert_eq!(
+            submissions.try_submit(
+                parent,
+                || start,
+                || Ok(SubmitOutcome::DuplicateInconclusive)
+            ),
+            Ok(Ok(SubmitOutcome::DuplicateInconclusive))
+        );
+        let after = start + SUBMIT_RETRY_COOLDOWN;
+        assert_eq!(
+            submissions.try_submit(parent, || after, || Ok(SubmitOutcome::Duplicate)),
+            Ok(Ok(SubmitOutcome::Duplicate))
+        );
+        assert_eq!(
+            submissions.try_submit(parent, || after, || panic!("unexpected sibling RPC")),
+            Err(RpcParentState::Accepted)
+        );
     }
 }
 

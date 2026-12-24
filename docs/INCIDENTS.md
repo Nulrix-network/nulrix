@@ -53,7 +53,13 @@ This file is the public engineering log of operational events, faults, restarts,
     3. Enabled serving-peer misbehaviour scoring on invalid PoW (verified live peer ban at `score=100` in `zebra-network`).
     4. Added background next-epoch DAG prewarming near the committed tip boundary.
   - Local verification passed: unit tests (`tensorhash_pow`, offline peer-scoring test without `tracing-test`), loopback release e2e across all 4 adversarial vectors (zero DAG/LightCache allocations on invalid pre-PoW blocks, sub-millisecond rejection, bounded RSS, real `zebra-network` peer disconnect), 105-block `MAINNET` and 1005-block finalized IBD across epoch boundaries, and 64 MiB cold LightCache cooldown enforcement.
-  - Zero-downtime rolling update completed across all 3 Testnet-0 nodes (`seed1` `server-usa`, `seed2` `server-paris`, `pool1` `server-pool`) with release binary `zebrad` (`SHA-256: cf15bb6138c13557acbefe36488e3821cdb81f94b1a99a52d9bc33ee3a5aca4d`; RC3 backup preserved at `/opt/tensorcash/bin/zebrad.bak-rc3-20261224`): all 3 nodes converged on height `22,136` (`42384e9cb16e22c29dc34174c57c0d5b19b360c6c36ae37ce55c41499731b55d`), `VmRSS ~1.97–2.18 GiB`, `tensorcash-wallet-api` and `tensorcash-pool` healthy.
+  - Rolling update completed across all 3 Testnet-0 nodes (`seed1` `server-usa`, `seed2` `server-paris`, `pool1` `server-pool`) with release binary `zebrad` (`SHA-256: cf15bb6138c13557acbefe36488e3821cdb81f94b1a99a52d9bc33ee3a5aca4d`; RC3 backup preserved at `/opt/tensorcash/bin/zebrad.bak-rc3-20261224`): all 3 nodes converged on height `22,136` (`42384e9cb16e22c29dc34174c57c0d5b19b360c6c36ae37ce55c41499731b55d`), `VmRSS ~1.97–2.18 GiB`. Block production paused during the rollout (see below).
+
+### INC-2026-12-24-02: `pool1` Block Production Pause After Zebra Restart
+
+- **Impact (UTC):** Block production on Testnet-0 paused for about 33 minutes (`2026-12-24 16:04–16:37 UTC`) between heights `22,136` and `22,137`. The V100 miner kept running; no forks or pool ledger loss were observed.
+- **Cause and recovery:** On `pool1`, the first `submitblock` hit the 15-second RPC read timeout during cold Epoch 1 DAG initialization. The pool had already marked the parent as submitted, so `SKIP-SIBLING` suppressed later candidates until `tensorcash-pool` was restarted. Block `22,137` was accepted at `16:37:44 UTC`.
+- **Follow-up:** The pool now suppresses siblings only after `SUBMIT-OK` or a definitive `duplicate`, allows another candidate after a 2-second cooldown on unsuccessful or inconclusive outcomes, and uses a 120-second read timeout for `submitblock` only. The timeout-to-next-candidate path is covered by a regression test; the pool fix is separate from the `m3.2-testnet0-p1` release.
 
 ## Template for Future Incidents
 
