@@ -1,5 +1,22 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 947efc0..794dd40 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -5,6 +5,12 @@ All notable changes to this project are documented in this file.
+ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+ and this project adheres to [Semantic Versioning](https://semver.org).
+ 
++## [m3.2-testnet0-p1] - 2026-12-24
++
++### Security
++
++- Hardened TensorHash block verification against unvalidated peer-triggered DAG/LightCache initialization DoS: pre-PoW header, Merkle root, and committed-parent checks run before any cold cache or dataset allocation; cold LightCache generation is cooldown-throttled (`10s`), invalid PoW scores the serving peer in `zebra-network`, and next-epoch DAG prewarming runs near the committed tip boundary. Thanks to **Mitch / miners.science** for reporting the issue. See `docs/INCIDENTS.md`, `INC-2026-12-24-01`.
++
+ ## [Zebra 8.0.1](https://github.com/ZcashFoundation/zebra/releases/tag/v8.0.1) - 2026-12-16
+ 
+ ### Fixed
 diff --git a/Cargo.lock b/Cargo.lock
-index 5a583ef90fd45006a1374f1a864c1eef916e0621..457d9befb8cd5c07ad97343cdc1fa4e644f7930d 100644
+index 5a583ef..457d9be 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
 @@ -481,7 +481,7 @@ checksum = "b79834656f71332577234b50bfc009996f7449e0c056884e6a02492ded0ca2f3"
@@ -96,7 +113,7 @@ index 5a583ef90fd45006a1374f1a864c1eef916e0621..457d9befb8cd5c07ad97343cdc1fa4e6
   "tokio",
   "tower 0.4.13",
 diff --git a/Cargo.toml b/Cargo.toml
-index 1c6e7f04006928a5a609c192394f8c7f9e0395fc..9f9361b6f741b0d9db181884d186f5f755a6169a 100644
+index 1c6e7f0..9f9361b 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -49,6 +49,7 @@ edition = "2021"
@@ -107,8 +124,27 @@ index 1c6e7f04006928a5a609c192394f8c7f9e0395fc..9f9361b6f741b0d9db181884d186f5f7
  incrementalmerkletree = { version = "0.9", features = ["legacy-api"] }
  orchard = "0.17.0"
  # Used to build Orchard/Ironwood bundles in test helpers; must match orchard's version.
+diff --git a/docs/INCIDENTS.md b/docs/INCIDENTS.md
+new file mode 100644
+index 0000000..6d43faf
+--- /dev/null
++++ b/docs/INCIDENTS.md
+@@ -0,0 +1,13 @@
++# Incidents
++
++## INC-2026-12-24-01 — TensorHash dataset initialization DoS and epoch transition hardening
++
++- **Status:** Verified and deployed in `m3.2-testnet0-p1` (2026-12-24).
++- **Reporter:** Independent pool operator report. Thanks to **Mitch / miners.science** for reporting and verifying the issue.
++- **Reported impact:** Peer-controlled block verification could trigger expensive epoch dataset construction or cold LightCache initialization on unvalidated/invalid blocks, and epoch transitions could delay block processing.
++- **Mitigation:**
++  - Perform inexpensive header, Merkle root, difficulty/bits, and committed-parent / finalized-tip admission checks before any cold TensorHash LightCache or epoch dataset allocation.
++  - Bound epoch dataset and cold 64 MiB LightCache generation with single-flight locking and a `10s` post-generation cooldown (`LIGHT_CACHE_GENERATION_COOLDOWN`) while keeping cache hits unthrottled.
++  - Score serving peers on invalid PoW so repeated invalid-PoW peers are disconnected/banned in `zebra-network`.
++  - Prewarm the next epoch DAG near the committed tip boundary without stalling block verification.
++- **Verification:** Verified locally with unit tests, loopback release e2e against all 4 adversarial cases, `zebra-network` peer ban at `score=100`, 105-block `MAINNET` and 1005-block finalized IBD across epoch boundaries, and cold 64 MiB LightCache cooldown enforcement.
 diff --git a/zebra-chain/Cargo.toml b/zebra-chain/Cargo.toml
-index 8eee3c4f294032dc20c32399ef3677c69fee781a..7806b318f8cb47980ccf16c123487aa55cabf9eb 100644
+index 8eee3c4..7806b31 100644
 --- a/zebra-chain/Cargo.toml
 +++ b/zebra-chain/Cargo.toml
 @@ -52,6 +52,7 @@ proptest-impl = [
@@ -120,7 +156,7 @@ index 8eee3c4f294032dc20c32399ef3677c69fee781a..7806b318f8cb47980ccf16c123487aa5
  derive-getters = { workspace = true, features = ["auto_copy_getters"] }
  lazy_static = { workspace = true }
 diff --git a/zebra-chain/src/block/genesis.rs b/zebra-chain/src/block/genesis.rs
-index 271d791420ac32add61149024351a580fa5915f9..e694f59821a5a491dd83f354d8640299136da457 100644
+index 271d791..e694f59 100644
 --- a/zebra-chain/src/block/genesis.rs
 +++ b/zebra-chain/src/block/genesis.rs
 @@ -1,19 +1,114 @@
@@ -250,7 +286,7 @@ index 271d791420ac32add61149024351a580fa5915f9..e694f59821a5a491dd83f354d8640299
 +    TENSORCASH_TESTNET_GENESIS.hash()
  }
 diff --git a/zebra-chain/src/block/hash.rs b/zebra-chain/src/block/hash.rs
-index 4131613fc80828a81515cc72faf8ae67f7af6e60..d0b539dc0b76efbd1407697f69cc4bcfbfdb3e50 100644
+index 4131613..d0b539d 100644
 --- a/zebra-chain/src/block/hash.rs
 +++ b/zebra-chain/src/block/hash.rs
 @@ -4,8 +4,7 @@ use hex::{FromHex, ToHex};
@@ -277,7 +313,7 @@ index 4131613fc80828a81515cc72faf8ae67f7af6e60..d0b539dc0b76efbd1407697f69cc4bcf
  }
  
 diff --git a/zebra-chain/src/block/header.rs b/zebra-chain/src/block/header.rs
-index ddd04297e45fe9bf91011c7fc48ff7411219c090..28892256658d148697b6049fc733034b8ab5f405 100644
+index ddd0429..2889225 100644
 --- a/zebra-chain/src/block/header.rs
 +++ b/zebra-chain/src/block/header.rs
 @@ -91,7 +91,7 @@ pub struct Header {
@@ -439,7 +475,7 @@ index ddd04297e45fe9bf91011c7fc48ff7411219c090..28892256658d148697b6049fc733034b
  impl TrustedPreallocate for CountedHeader {
      /// Cap `CountedHeader` preallocation at the existing protocol-level
 diff --git a/zebra-chain/src/block/serialize.rs b/zebra-chain/src/block/serialize.rs
-index ab5555103b302dfc6b364dbb325dda90796ff19b..49d1b4df0d59d81691c9c4b8ce124f594c43a072 100644
+index ab55551..49d1b4d 100644
 --- a/zebra-chain/src/block/serialize.rs
 +++ b/zebra-chain/src/block/serialize.rs
 @@ -9,7 +9,6 @@ use std::{
@@ -577,7 +613,7 @@ index ab5555103b302dfc6b364dbb325dda90796ff19b..49d1b4df0d59d81691c9c4b8ce124f59
      }
  }
 diff --git a/zebra-chain/src/parameters/checkpoint/list.rs b/zebra-chain/src/parameters/checkpoint/list.rs
-index 6c8a9fa8595cb3e3371db1f7c5b0f58865a0c3ee..3cbc3efc5b67488ead13e91ecf94aa122d43c25f 100644
+index 6c8a9fa..3cbc3ef 100644
 --- a/zebra-chain/src/parameters/checkpoint/list.rs
 +++ b/zebra-chain/src/parameters/checkpoint/list.rs
 @@ -39,6 +39,8 @@ const MAINNET_CHECKPOINTS: &str = include_str!("main-checkpoints.txt");
@@ -608,7 +644,7 @@ index 6c8a9fa8595cb3e3371db1f7c5b0f58865a0c3ee..3cbc3efc5b67488ead13e91ecf94aa12
  
  impl Network {
 diff --git a/zebra-chain/src/parameters/constants.rs b/zebra-chain/src/parameters/constants.rs
-index 2eb36ac34934ce84580fef045bf224320716b62c..c26eb2bc7dd3583f61b81e71c0f085a22442d019 100644
+index 2eb36ac..c26eb2b 100644
 --- a/zebra-chain/src/parameters/constants.rs
 +++ b/zebra-chain/src/parameters/constants.rs
 @@ -5,77 +5,60 @@
@@ -729,7 +765,7 @@ index 2eb36ac34934ce84580fef045bf224320716b62c..c26eb2bc7dd3583f61b81e71c0f085a2
  
      /// Network upgrade activation heights for Mainnet.
 diff --git a/zebra-chain/src/parameters/network.rs b/zebra-chain/src/parameters/network.rs
-index 387f69e2840cfc65f9efba796d07c58612fbc50b..9f8b34ad3ea205269848c4660660b781afacb0b4 100644
+index 387f69e..9f8b34a 100644
 --- a/zebra-chain/src/parameters/network.rs
 +++ b/zebra-chain/src/parameters/network.rs
 @@ -31,6 +31,7 @@ const MAINNET_TEMPORARY_ORCHARD_DISABLING_SOFT_FORK_HEIGHT: Height = Height(3_36
@@ -758,7 +794,7 @@ index 387f69e2840cfc65f9efba796d07c58612fbc50b..9f8b34ad3ea205269848c4660660b781
      }
  
 diff --git a/zebra-chain/src/parameters/network/subsidy.rs b/zebra-chain/src/parameters/network/subsidy.rs
-index 22b414fc42352b1492041bdd662e7e6022126c08..48e17472e9c56b07c33fbfeabd027a599f64af9f 100644
+index 22b414f..48e1747 100644
 --- a/zebra-chain/src/parameters/network/subsidy.rs
 +++ b/zebra-chain/src/parameters/network/subsidy.rs
 @@ -392,6 +392,10 @@ fn funding_stream_address_index(
@@ -892,7 +928,7 @@ index 22b414fc42352b1492041bdd662e7e6022126c08..48e17472e9c56b07c33fbfeabd027a59
  }
  
 diff --git a/zebra-chain/src/parameters/network/subsidy/check.rs b/zebra-chain/src/parameters/network/subsidy/check.rs
-index 395f6e438cfa61e906becece449877c0d1bb10b6..28ec90cd2551134a1ebc4e1ea727187aacb4c5f8 100644
+index 395f6e4..28ec90c 100644
 --- a/zebra-chain/src/parameters/network/subsidy/check.rs
 +++ b/zebra-chain/src/parameters/network/subsidy/check.rs
 @@ -182,12 +182,8 @@ pub fn subsidy_is_valid(
@@ -911,7 +947,7 @@ index 395f6e438cfa61e906becece449877c0d1bb10b6..28ec90cd2551134a1ebc4e1ea727187a
                  Err(CoinbaseTransactionError::MissingLockboxDisbursements)?;
              }
 diff --git a/zebra-chain/src/parameters/network/subsidy/constants/testnet.rs b/zebra-chain/src/parameters/network/subsidy/constants/testnet.rs
-index 0d2855596767dc038f06b1ecb25de172d5d8d716..a941b61b7a332916452d61c49dec5791c8e2681f 100644
+index 0d28555..a941b61 100644
 --- a/zebra-chain/src/parameters/network/subsidy/constants/testnet.rs
 +++ b/zebra-chain/src/parameters/network/subsidy/constants/testnet.rs
 @@ -1,38 +1,31 @@
@@ -1058,7 +1094,7 @@ index 0d2855596767dc038f06b1ecb25de172d5d8d716..a941b61b7a332916452d61c49dec5791
 +    }];
  }
 diff --git a/zebra-chain/src/parameters/network/testnet.rs b/zebra-chain/src/parameters/network/testnet.rs
-index 161854c4f69a33b2c76644614fd20788ba5c58ea..d17b93b1376035b0ea57637b9c1da486608aea9b 100644
+index 161854c..d17b93b 100644
 --- a/zebra-chain/src/parameters/network/testnet.rs
 +++ b/zebra-chain/src/parameters/network/testnet.rs
 @@ -19,8 +19,7 @@ use crate::{
@@ -1169,7 +1205,7 @@ index 161854c4f69a33b2c76644614fd20788ba5c58ea..d17b93b1376035b0ea57637b9c1da486
              // temporary Orchard-disabling soft fork does not apply to Regtest.
              .disable_temporary_orchard_disabling_soft_fork()
 diff --git a/zebra-chain/src/parameters/network_upgrade.rs b/zebra-chain/src/parameters/network_upgrade.rs
-index 42c62e765f526f2dd1b2f320af427393585fccbe..8fdcd3b93471568feb4a05dd6a72d49c8a9271db 100644
+index 42c62e7..8fdcd3b 100644
 --- a/zebra-chain/src/parameters/network_upgrade.rs
 +++ b/zebra-chain/src/parameters/network_upgrade.rs
 @@ -254,24 +254,18 @@ pub(crate) const CONSENSUS_BRANCH_IDS: &[(NetworkUpgrade, ConsensusBranchId)] =
@@ -1207,7 +1243,7 @@ index 42c62e765f526f2dd1b2f320af427393585fccbe..8fdcd3b93471568feb4a05dd6a72d49c
      POST_BLOSSOM_POW_TARGET_SPACING / POST_NU7_POW_TARGET_SPACING;
  
 diff --git a/zebra-chain/src/work/difficulty.rs b/zebra-chain/src/work/difficulty.rs
-index a7fce74deb8a837730f06044b15252288d2022d8..7158fd55a0c954609347da71800dd08f411a0873 100644
+index a7fce74..7158fd5 100644
 --- a/zebra-chain/src/work/difficulty.rs
 +++ b/zebra-chain/src/work/difficulty.rs
 @@ -157,6 +157,16 @@ impl fmt::Debug for Work {
@@ -1228,7 +1264,7 @@ index a7fce74deb8a837730f06044b15252288d2022d8..7158fd55a0c954609347da71800dd08f
      const BASE: u32 = 256;
  
 diff --git a/zebra-chain/src/work/equihash.rs b/zebra-chain/src/work/equihash.rs
-index 0a97200b8cbbca53da050b7b050b0cd9e22b7527..641d86df136fa5c8555e8924dec015ad4e1c3d43 100644
+index 0a97200..641d86d 100644
 --- a/zebra-chain/src/work/equihash.rs
 +++ b/zebra-chain/src/work/equihash.rs
 @@ -46,34 +46,36 @@ pub(crate) const REGTEST_SOLUTION_SIZE: usize = 36;
@@ -1360,7 +1396,7 @@ index 0a97200b8cbbca53da050b7b050b0cd9e22b7527..641d86df136fa5c8555e8924dec015ad
      }
  }
 diff --git a/zebra-consensus/Cargo.toml b/zebra-consensus/Cargo.toml
-index 17699c66b4e3e6f05b28a78dc9f415736069d021..9abd82690a39885d58f1e1e34fa0c3b72d5c15ee 100644
+index 17699c6..9abd826 100644
 --- a/zebra-consensus/Cargo.toml
 +++ b/zebra-consensus/Cargo.toml
 @@ -36,6 +36,7 @@ proptest-impl = ["proptest", "proptest-derive", "zebra-chain/proptest-impl", "ze
@@ -1383,7 +1419,7 @@ index 17699c66b4e3e6f05b28a78dc9f415736069d021..9abd82690a39885d58f1e1e34fa0c3b7
  workspace = true
 diff --git a/zebra-consensus/benches/tensorcash_regtest_tx.rs b/zebra-consensus/benches/tensorcash_regtest_tx.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..7e8e46be2243c4c58823b064f4bc61102e5fd7e0
+index 0000000..7e8e46b
 --- /dev/null
 +++ b/zebra-consensus/benches/tensorcash_regtest_tx.rs
 @@ -0,0 +1,725 @@
@@ -2113,7 +2149,7 @@ index 0000000000000000000000000000000000000000..7e8e46be2243c4c58823b064f4bc6110
 +    }
 +}
 diff --git a/zebra-consensus/src/block.rs b/zebra-consensus/src/block.rs
-index 9c1a632b71f021aba28004330a5d602039d9884f..b989a53f600f5c6a4de8eadb998381074f67d50b 100644
+index 9c1a632..ce5bdae 100644
 --- a/zebra-consensus/src/block.rs
 +++ b/zebra-consensus/src/block.rs
 @@ -37,6 +37,7 @@ use crate::{error::*, transaction as tx, BoxError};
@@ -2124,7 +2160,29 @@ index 9c1a632b71f021aba28004330a5d602039d9884f..b989a53f600f5c6a4de8eadb99838107
  mod transactions;
  
  pub use request::Request;
-@@ -338,19 +339,21 @@ fn map_commit_error(source: BoxError, hash: block::Hash) -> VerifyBlockError {
+@@ -74,21 +75,6 @@ type ValidatedProposals = VecDeque<(Arc<block::Block>, Box<zs::ContextuallyVerif
+ /// creates and spends, so the limit also bounds that memory.
+ const MAX_VALIDATED_PROPOSALS: usize = 8;
+ 
+-/// Returns `true` if `block` has the header of a proposal that has a validation result, with a
+-/// different nonce and Equihash solution.
+-///
+-/// This doesn't compare the transactions, which would hash their authorizing data, so it can run
+-/// before the proof of work check. [`take_solved_proposal`] compares them.
+-fn header_solves_validated_proposal(
+-    validated_proposals: &watch::Sender<ValidatedProposals>,
+-    block: &block::Block,
+-) -> bool {
+-    validated_proposals
+-        .borrow()
+-        .iter()
+-        .any(|(proposal, _)| is_solved_proposal_header(proposal, block))
+-}
+-
+ /// Removes and returns the validation result of the proposal that `block` solves, if there is one.
+ fn take_solved_proposal(
+     validated_proposals: &watch::Sender<ValidatedProposals>,
+@@ -338,19 +324,21 @@ fn map_commit_error(source: BoxError, hash: block::Hash) -> VerifyBlockError {
  /// [§7.6]: <https://zips.z.cash/protocol/protocol.pdf#blockheader>
  pub const MAX_BLOCK_SIGOPS: u32 = 20_000;
  
@@ -2159,7 +2217,7 @@ index 9c1a632b71f021aba28004330a5d602039d9884f..b989a53f600f5c6a4de8eadb99838107
  pub const SPROUT_BLOCK_JOIN_SPLIT_LIMIT: usize = 0;
  
  /// The shielded components that the [ZIP 218] action limits count.
-@@ -416,7 +419,7 @@ impl ShieldedActionCounts {
+@@ -416,7 +404,7 @@ impl ShieldedActionCounts {
              (
                  "Ironwood actions",
                  self.ironwood_actions,
@@ -2168,22 +2226,216 @@ index 9c1a632b71f021aba28004330a5d602039d9884f..b989a53f600f5c6a4de8eadb99838107
              ),
              (
                  "Sapling inputs and outputs",
-@@ -574,10 +577,9 @@ where
-             if request.is_proposal() || network.disable_pow() {
-                 check::difficulty_threshold_is_valid(&block.header, &network, &height, &hash)?;
-             } else {
+@@ -543,16 +531,6 @@ where
+         async move {
+             let hash = block.hash();
+ 
+-            // A block that solves a validated proposal is committed below without any other
+-            // state request. The state rejects a duplicate block when it commits it, so a block
+-            // with a validated proposal's header skips this check here. Its transactions are
+-            // only compared with the proposal's after the proof of work check.
+-            let header_solves_proposal = !request.is_proposal()
+-                && header_solves_validated_proposal(&validated_proposals, &block);
+-            if !header_solves_proposal {
+-                check_block_is_new(&mut state_service, hash).await?;
+-            }
+-
+             tracing::trace!("performing block checks");
+             // The template precompute verifies every template as a proposal, so timing proposals
+             // would mix template checks into the timings of blocks that are committed.
+@@ -568,18 +546,6 @@ where
+                 Err(BlockError::MaxHeight(height, hash, block::Height::MAX))?;
+             }
+ 
+-            // > The block data MUST be validated and checked against the server's usual
+-            // > acceptance rules (excluding the check for a valid proof-of-work).
+-            // <https://en.bitcoin.it/wiki/BIP_0023#Block_Proposal>
+-            if request.is_proposal() || network.disable_pow() {
+-                check::difficulty_threshold_is_valid(&block.header, &network, &height, &hash)?;
+-            } else {
 -                // Do the difficulty checks first, to raise the threshold for
 -                // attacks that use any other fields.
 -                check::difficulty_is_valid(&block.header, &network, &height, &hash)?;
 -                check::equihash_solution_is_valid(&block.header)?;
-+                // TensorCash v1.2 Proof-of-Work verification (canonical 116 B header +
-+                // 2-epoch LRU EpochDataset + Anchor-Dependent INT8 GEMM + target filter).
-+                tensorhash_pow::tensorhash_pow_is_valid(&block.header, &network, &height, &hash)?;
+-            }
+-
+             // # Security
+             //
+             // Check that the header commits to the coinbase height before anything uses it, as the
+@@ -593,14 +559,53 @@ where
+             // The height is only authenticated once the Merkle root check also passes, but either
+             // failure shows that the body was forged.
+             check::coinbase_height_is_committed(&block, height)?;
++            // Authenticate the height through the header's Merkle root before using it
++            // to select a potentially expensive epoch dataset.
++            check::body_matches_header(&block)?;
++            check::time_is_valid_at(&block.header, Utc::now(), &height, &hash)
++                .map_err(VerifyBlockError::Time)?;
++            tensorhash_pow::validate_header(&block.header, &network, &height, &hash)?;
++            let mut parent_admitted = true;
++            if request.is_proposal() || network.disable_pow() {
++                check::difficulty_threshold_is_valid(&block.header, &network, &height, &hash)?;
++            } else if !tensorhash_pow::try_verify_cached(&block.header, &network, &height, &hash)? {
++                // No MiningCandidate or transaction work is allowed before this returns.
++                let tip =
++                    admit_pow_context(&mut state_service, &block, &network, height, hash).await?;
++                parent_admitted = tip.is_some();
++                let header = block.header.clone();
++                let pow_network = network.clone();
++                tokio::task::spawn_blocking(move || match tip {
++                    Some(tip) => tensorhash_pow::verify_after_context(
++                        &header,
++                        &pow_network,
++                        &height,
++                        &hash,
++                        tip,
++                    ),
++                    None => tensorhash_pow::verify_light(&header, &pow_network, &height, &hash),
++                })
++                .await
++                .map_err(|source| VerifyBlockError::StateService {
++                    source: source.into(),
++                    hash,
++                })??;
++            }
+ 
+-            // A block that was validated as a proposal, and then solved, only needs the proof of
+-            // work check above and the time check here. The state commits the proposal's
+-            // validation result for it.
++            // A block that solves a validated proposal is committed below without another
++            // state request. The state rejects a duplicate block when it commits it, so a block
++            // with a validated proposal's header skips the known-block check here. Its
++            // transactions are only compared with the proposal's after the proof of work check.
++            // For every other block, check that it is new before doing any PoW or transaction work.
+             let solved_proposal = if request.is_proposal() {
++                check_block_is_new(&mut state_service, hash).await?;
+                 None
+             } else {
+-                take_solved_proposal(&validated_proposals, &block)
++                let solved_proposal = take_solved_proposal(&validated_proposals, &block);
++                if solved_proposal.is_none() {
++                    check_block_is_new(&mut state_service, hash).await?;
++                }
++                solved_proposal
+             };
+             if let Some(mut contextual) = solved_proposal {
+                 check::time_is_valid_at(&block.header, Utc::now(), &height, &hash)
+@@ -620,6 +625,7 @@ where
+                 {
+                     Ok(zs::Response::Committed(committed_hash)) => {
+                         assert_eq!(committed_hash, hash, "state must commit correct hash");
++                        observe_committed_tip(state_service.clone(), &network).await;
+                         record_phase("state_commit", &mut phase_start);
+                         Ok(hash)
+                     }
+@@ -630,14 +636,6 @@ where
+                 };
              }
  
-             // # Security
+-            // This block has a validated proposal's header, but it didn't get the proposal's
+-            // validation result: its transactions aren't the proposal's, or a concurrent request
+-            // for the same block took the result. So it is verified like any other block,
+-            // starting with the check that it skipped.
+-            if header_solves_proposal {
+-                check_block_is_new(&mut state_service, hash).await?;
+-            }
+-
+             // Next, check the Merkle root validity, to ensure that
+             // the header binds to the transactions in the blocks.
+ 
+@@ -688,7 +686,7 @@ where
+             // header, so a changed body under a valid header gets no work. The guard keeps the
+             // work available until this block is committed, and withdraws it if the block is
+             // rejected.
+-            let _mining_candidate = if request.is_proposal() {
++            let _mining_candidate = if request.is_proposal() || !parent_admitted {
+                 None
+             } else {
+                 // Early work is optional, so a state error here doesn't fail verification.
+@@ -830,6 +828,7 @@ where
+             {
+                 Ok(zs::Response::Committed(committed_hash)) => {
+                     assert_eq!(committed_hash, hash, "state must commit correct hash");
++                    observe_committed_tip(state_service.clone(), &network).await;
+                     record_phase("state_commit", &mut phase_start);
+                     Ok(hash)
+                 }
+@@ -843,3 +842,73 @@ where
+         .boxed()
+     }
+ }
++
++/// A single bounded, read-only query; never wait here for an out-of-order parent.
++/// Near-tip unknown parents use light PoW before transaction verification and the
++/// existing bounded state orphan queue. They never publish MiningCandidate work.
++async fn admit_pow_context<S>(
++    state: &mut S,
++    block: &Arc<block::Block>,
++    network: &Network,
++    height: block::Height,
++    hash: block::Hash,
++) -> Result<Option<block::Height>, VerifyBlockError>
++where
++    S: Service<zs::Request, Response = zs::Response, Error = BoxError> + Send + Clone + 'static,
++    S::Future: Send + 'static,
++{
++    let response = tokio::time::timeout(
++        std::time::Duration::from_secs(5),
++        state.clone().oneshot(zs::Request::CheckPowContext {
++            header: block.header.clone(),
++            height,
++        }),
++    )
++    .await
++    .map_err(|_| VerifyBlockError::StateService {
++        source: "parent admission timed out".into(),
++        hash,
++    })?
++    .map_err(|source| VerifyBlockError::StateService { source, hash })?;
++    match response {
++        zs::Response::PowContext {
++            parent_exists: true,
++            tip_height: Some(tip),
++        } => Ok(Some(tip)),
++        zs::Response::PowContext {
++            parent_exists: false,
++            tip_height,
++        } => {
++            let params = tensorhash_pow::pow_params_for_network(network);
++            let epoch = params.epoch_from_height(u64::from(height.0));
++            let tip_epoch = tip_height.map_or(0, |tip| params.epoch_from_height(u64::from(tip.0)));
++            if epoch > tip_epoch.saturating_add(1) || epoch < tip_epoch.saturating_sub(1) {
++                Err(VerifyBlockError::StateService {
++                    source: "unknown parent outside the active epoch window".into(),
++                    hash,
++                })
++            } else {
++                Ok(None)
++            }
++        }
++        _ => Err(VerifyBlockError::StateService {
++            source: "invalid parent-admission response".into(),
++            hash,
++        }),
++    }
++}
++async fn observe_committed_tip<S>(state: S, network: &Network)
++where
++    S: Service<zs::Request, Response = zs::Response, Error = BoxError> + Send + Clone + 'static,
++    S::Future: Send + 'static,
++{
++    // This is the committed best tip, not the height of a potentially side-chain block.
++    if let Ok(Ok(zs::Response::Tip(Some((height, _))))) = tokio::time::timeout(
++        std::time::Duration::from_secs(1),
++        state.oneshot(zs::Request::Tip),
++    )
++    .await
++    {
++        tensorhash_pow::observe_tip(network, height);
++    }
++}
 diff --git a/zebra-consensus/src/block/check.rs b/zebra-consensus/src/block/check.rs
-index d100f889c1cd63321b50a6a9dbf65760d1349901..babac76f4c22c4cb36955f2e670dde953400a179 100644
+index d100f88..babac76 100644
 --- a/zebra-consensus/src/block/check.rs
 +++ b/zebra-consensus/src/block/check.rs
 @@ -9,7 +9,7 @@ use zebra_chain::{
@@ -2242,121 +2494,182 @@ index d100f889c1cd63321b50a6a9dbf65760d1349901..babac76f4c22c4cb36955f2e670dde95
  
 diff --git a/zebra-consensus/src/block/tensorhash_pow.rs b/zebra-consensus/src/block/tensorhash_pow.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..014d54fd1149b5a43cd8f8acb6b8d294d081c0dd
+index 0000000..7d0f37c
 --- /dev/null
 +++ b/zebra-consensus/src/block/tensorhash_pow.rs
-@@ -0,0 +1,516 @@
-+//! TensorHash v1.2 Proof-of-Work verification with a bounded 2-epoch `EpochDataset` LRU cache.
-+//!
-+//! - Uses `Params::MAINNET` (`D=1024, R=8, B=512, EPOCH_BLOCKS=16384, 2 GiB DAG, 64 MiB LC, K_MIX=128`)
-+//!   by default for Mainnet, Testnet-0, and live GPU Regtest.
-+//! - On Regtest only, setting `TENSORCASH_REGTEST_TINY=1` switches to `Params::TINY`
-+//!   (`128 KiB` DAG) for fast CPU integration tests.
-+//! - Retains at most `2` epochs in memory (active + previous during `height % 16384 == 0` rollovers).
-+
+@@ -0,0 +1,833 @@
++//! Bounded TensorHash PoW admission: stateless validation never generates a DAG.
++use crate::error::BlockError;
 +use std::{
 +    collections::VecDeque,
 +    sync::{
-+        atomic::{AtomicU64, Ordering},
++        atomic::{AtomicBool, AtomicU64, Ordering},
 +        Arc, LazyLock, Mutex,
 +    },
++    time::{Duration, Instant},
 +};
-+
-+use tensorhash::{EpochDataset, Params};
++use tensorhash::{EpochDataset, LightCache, Params};
 +use zebra_chain::{
 +    block::{Hash, Header, Height},
 +    parameters::Network,
 +    work::difficulty::{ExpandedDifficulty, ParameterDifficulty as _, U256},
 +};
-+
-+use crate::error::BlockError;
-+
 +const MAX_CACHED_EPOCHS: usize = 2;
++const LIGHT_CACHE_GENERATION_COOLDOWN: Duration = Duration::from_secs(10);
 +
 +struct EpochLruCache {
-+    entries: Mutex<VecDeque<(u64, &'static str, Arc<EpochDataset>)>>,
-+    /// Serializes missing-epoch dataset generation (single-flight) so concurrent block
-+    /// verification workers never allocate duplicate `2 GiB` DAGs during cold IBD or rollovers.
++    entries: Mutex<VecDeque<(u64, Params, Arc<EpochDataset>)>>,
 +    gen_lock: Mutex<()>,
++    pin: Mutex<Option<(Params, u64, bool)>>,
 +    generations: AtomicU64,
++    prewarming: AtomicBool,
 +}
-+
 +impl EpochLruCache {
 +    fn new() -> Self {
 +        Self {
 +            entries: Mutex::new(VecDeque::with_capacity(MAX_CACHED_EPOCHS)),
 +            gen_lock: Mutex::new(()),
++            pin: Mutex::new(None),
 +            generations: AtomicU64::new(0),
++            prewarming: AtomicBool::new(false),
 +        }
 +    }
-+
-+    fn lookup_and_touch(
-+        guard: &mut VecDeque<(u64, &'static str, Arc<EpochDataset>)>,
-+        params_name: &'static str,
-+        epoch: u64,
-+    ) -> Option<Arc<EpochDataset>> {
-+        let pos = guard
++    fn try_get(&self, params: Params, epoch: u64) -> Option<Arc<EpochDataset>> {
++        let mut guard = self.entries.lock().expect("epoch entries lock poisoned");
++        let index = guard
 +            .iter()
-+            .position(|(ep, name, _)| *ep == epoch && *name == params_name)?;
-+        let item = guard.remove(pos).expect("position exists");
-+        let ds = Arc::clone(&item.2);
-+        guard.push_back(item);
++            .position(|(ep, p, _)| *ep == epoch && *p == params)?;
++        let entry = guard.remove(index).expect("located epoch entry exists");
++        let dataset = Arc::clone(&entry.2);
++        guard.push_back(entry);
++        Some(dataset)
++    }
++    fn set_tip(&self, params: Params, epoch: u64, warm_next: bool) {
++        *self.pin.lock().expect("epoch pin lock poisoned") = Some((params, epoch, warm_next));
++    }
++    fn generate_if_admitted(&self, params: Params, epoch: u64) -> Option<Arc<EpochDataset>> {
++        #[cfg(test)]
++        if params.d != Params::TINY.d {
++            return None;
++        }
++        if let Some(ds) = self.try_get(params, epoch) {
++            return Some(ds);
++        }
++        let _flight = self
++            .gen_lock
++            .lock()
++            .expect("epoch generation lock poisoned");
++        if let Some(ds) = self.try_get(params, epoch) {
++            return Some(ds);
++        }
++        let pin = *self.pin.lock().expect("epoch pin lock poisoned");
++        if let Some((p, tip, _)) = pin {
++            if p != params || (epoch != tip && Some(epoch) != tip.checked_add(1)) {
++                return None;
++            }
++        } else {
++            // Unpinned generation is used only by isolated TINY cache unit tests.
++            #[cfg(not(test))]
++            return None;
++            #[cfg(test)]
++            if params.d != Params::TINY.d {
++                return None;
++            }
++        }
++        let evicted = {
++            let mut entries = self.entries.lock().expect("epoch entries lock poisoned");
++            if entries.len() >= MAX_CACHED_EPOCHS {
++                let index = entries.iter().position(|(ep, p, ds)| {
++                    let pinned = pin.is_some_and(|(pp, tip, warm)| {
++                        *p == pp && (*ep == tip || (warm && Some(*ep) == tip.checked_add(1)))
++                    });
++                    !pinned && Arc::strong_count(ds) == 1
++                })?;
++                entries.remove(index)
++            } else {
++                None
++            }
++        };
++        // Free the previous allocation before creating another; readers with an Arc
++        // prevent eviction, so they cannot keep an unaccounted third DAG alive.
++        drop(evicted);
++        let ds = Arc::new(EpochDataset::generate(params, epoch));
++        self.generations.fetch_add(1, Ordering::Relaxed);
++        self.entries
++            .lock()
++            .expect("epoch entries lock poisoned")
++            .push_back((epoch, params, Arc::clone(&ds)));
 +        Some(ds)
 +    }
-+
++    #[cfg(test)]
 +    fn get_or_generate(&self, params: Params, epoch: u64) -> Arc<EpochDataset> {
-+        // Fast path: never blocks on an in-flight generation of another epoch.
-+        {
-+            let mut guard = self.entries.lock().expect("epoch cache mutex poisoned");
-+            if let Some(ds) = Self::lookup_and_touch(&mut guard, params.name, epoch) {
-+                return ds;
-+            }
-+        }
-+
-+        // Single-flight slow path: only one thread generates a missing epoch at a time.
-+        let _gen_guard = self.gen_lock.lock().expect("epoch gen_lock poisoned");
-+
-+        // Double-check after acquiring `gen_lock` and pre-evict oldest epoch BEFORE allocating
-+        // a new 2 GiB dataset so resident DAG memory stays bounded to `MAX_CACHED_EPOCHS`.
-+        let evicted = {
-+            let mut guard = self.entries.lock().expect("epoch cache mutex poisoned");
-+            if let Some(ds) = Self::lookup_and_touch(&mut guard, params.name, epoch) {
-+                return ds;
-+            }
-+            let mut dropped = Vec::new();
-+            while guard.len() >= MAX_CACHED_EPOCHS {
-+                if let Some(old) = guard.pop_front() {
-+                    dropped.push(old);
-+                }
-+            }
-+            dropped
-+        };
-+        // Release evicted Arc(s) outside `entries` lock before allocating the replacement DAG.
-+        drop(evicted);
-+
-+        tracing::info!(
-+            epoch,
-+            profile = params.name,
-+            "generating TensorHash v1.2 EpochDataset for PoW verification"
-+        );
-+        let generated = Arc::new(EpochDataset::generate(params, epoch));
-+        self.generations.fetch_add(1, Ordering::Relaxed);
-+
-+        let mut guard = self.entries.lock().expect("epoch cache mutex poisoned");
-+        while guard.len() >= MAX_CACHED_EPOCHS {
-+            guard.pop_front();
-+        }
-+        guard.push_back((epoch, params.name, Arc::clone(&generated)));
-+        generated
++        self.generate_if_admitted(params, epoch)
++            .expect("isolated tiny test has an unpinned free cache slot")
 +    }
-+
 +    #[cfg(test)]
 +    fn generation_count(&self) -> u64 {
 +        self.generations.load(Ordering::Relaxed)
 +    }
 +}
++static EPOCH_CACHE: LazyLock<Arc<EpochLruCache>> = LazyLock::new(|| Arc::new(EpochLruCache::new()));
++struct LightLru {
++    entries: VecDeque<(Params, u64, Arc<LightCache>)>,
++    last_generation: Option<Instant>,
++}
++static LIGHT_CACHE: LazyLock<Mutex<LightLru>> = LazyLock::new(|| {
++    Mutex::new(LightLru {
++        entries: VecDeque::with_capacity(2),
++        last_generation: None,
++    })
++});
 +
-+static EPOCH_CACHE: LazyLock<EpochLruCache> = LazyLock::new(EpochLruCache::new);
++fn light_dataset(params: Params, epoch: u64) -> Result<Arc<LightCache>, &'static str> {
++    light_dataset_in(&LIGHT_CACHE, params, epoch)
++}
++
++fn light_dataset_in(
++    light_cache: &Mutex<LightLru>,
++    params: Params,
++    epoch: u64,
++) -> Result<Arc<LightCache>, &'static str> {
++    // No unbounded queue of side-branch generation jobs. A busy admission is
++    // transient, not evidence that a header violates consensus.
++    let mut cache = light_cache
++        .try_lock()
++        .map_err(|_| "light PoW cache is busy; retry")?;
++    if let Some(index) = cache
++        .entries
++        .iter()
++        .position(|(p, e, _)| *p == params && *e == epoch)
++    {
++        let item = cache
++            .entries
++            .remove(index)
++            .expect("located light entry exists");
++        let ds = Arc::clone(&item.2);
++        cache.entries.push_back(item);
++        return Ok(ds);
++    }
++    if cache
++        .last_generation
++        .is_some_and(|at| at.elapsed() < LIGHT_CACHE_GENERATION_COOLDOWN)
++    {
++        return Err("light PoW cache admission rate limited; retry");
++    }
++    if cache.entries.len() >= 2 {
++        let index = cache
++            .entries
++            .iter()
++            .position(|(_, _, lc)| Arc::strong_count(lc) == 1)
++            .ok_or("light PoW readers busy; retry")?;
++        drop(cache.entries.remove(index));
++    }
++    let ds = Arc::new(LightCache::generate(params, epoch));
++    // Start the cooldown after generation, which can itself exceed one second.
++    cache.last_generation = Some(Instant::now());
++    cache.entries.push_back((params, epoch, Arc::clone(&ds)));
++    Ok(ds)
++}
 +
 +/// Select the TensorHash v1.2 parameter profile for `network`.
 +///
@@ -2385,43 +2698,170 @@ index 0000000000000000000000000000000000000000..014d54fd1149b5a43cd8f8acb6b8d294
 +    params
 +}
 +
-+/// Strictly validate canonical `116`-byte `TensorHashHeader` fields, canonical `bits`,
-+/// `target <= target_difficulty_limit`, and `TensorHash v1.2` Proof-of-Work.
++/// Canonical header/target checks, deliberately independent of every PoW cache.
++pub fn validate_header(
++    header: &Header,
++    network: &Network,
++    height: &Height,
++    hash: &Hash,
++) -> Result<(tensorhash::header::TensorHashHeader, ExpandedDifficulty), BlockError> {
++    let th = header
++        .to_tensorhash_header()
++        .map_err(|_| BlockError::InvalidDifficulty(*height, *hash))?;
++    let target = th
++        .target_le()
++        .map_err(|_| BlockError::InvalidDifficulty(*height, *hash))?;
++    let difficulty = ExpandedDifficulty::from(U256::from_little_endian(&target));
++    if difficulty > network.target_difficulty_limit() {
++        return Err(BlockError::TargetDifficultyLimit(
++            *height,
++            *hash,
++            difficulty,
++            network.clone(),
++            network.target_difficulty_limit(),
++        ));
++    }
++    Ok((th, difficulty))
++}
++/// HIT performs only validation and evaluation; MISS never allocates a DAG.
++pub fn try_verify_cached(
++    header: &Header,
++    network: &Network,
++    height: &Height,
++    hash: &Hash,
++) -> Result<bool, BlockError> {
++    let (th, difficulty) = validate_header(header, network, height, hash)?;
++    let params = pow_params_for_network(network);
++    let Some(ds) = EPOCH_CACHE.try_get(params, params.epoch_from_height(u64::from(height.0)))
++    else {
++        return Ok(false);
++    };
++    th.validate_pow_cached(&ds, u64::from(height.0))
++        .map_err(|_| BlockError::DifficultyFilter(*height, *hash, difficulty, network.clone()))?;
++    Ok(true)
++}
++fn transient(hash: Hash, message: &str) -> super::VerifyBlockError {
++    super::VerifyBlockError::StateService {
++        source: message.to_owned().into(),
++        hash,
++    }
++}
++pub(super) fn verify_light(
++    header: &Header,
++    network: &Network,
++    height: &Height,
++    hash: &Hash,
++) -> Result<(), super::VerifyBlockError> {
++    let (th, difficulty) = validate_header(header, network, height, hash)?;
++    let params = pow_params_for_network(network);
++    let lc = light_dataset(params, params.epoch_from_height(u64::from(height.0)))
++        .map_err(|err| transient(*hash, err))?;
++    let target = th
++        .target_le()
++        .map_err(|_| BlockError::InvalidDifficulty(*height, *hash))?;
++    if !tensorhash::meets_target(
++        &lc.eval(u64::from(height.0), &th.header_hash(), th.nonce),
++        &target,
++    ) {
++        return Err(
++            BlockError::DifficultyFilter(*height, *hash, difficulty, network.clone()).into(),
++        );
++    }
++    Ok(())
++}
++/// Checkpoints have no parent-admission proof: they may hit an existing DAG, but
++/// a cold checkpoint must use the bounded light verifier, never generate 2 GiB.
 +pub fn tensorhash_pow_is_valid(
 +    header: &Header,
 +    network: &Network,
 +    height: &Height,
 +    hash: &Hash,
-+) -> Result<(), BlockError> {
-+    let th = header
-+        .to_tensorhash_header()
-+        .map_err(|_| BlockError::InvalidDifficulty(*height, *hash))?;
-+
-+    let target_le = th
-+        .target_le()
-+        .map_err(|_| BlockError::InvalidDifficulty(*height, *hash))?;
-+    let difficulty_threshold = ExpandedDifficulty::from(U256::from_little_endian(&target_le));
-+
-+    if difficulty_threshold > network.target_difficulty_limit() {
-+        return Err(BlockError::TargetDifficultyLimit(
-+            *height,
-+            *hash,
-+            difficulty_threshold,
-+            network.clone(),
-+            network.target_difficulty_limit(),
-+        ));
++) -> Result<(), super::VerifyBlockError> {
++    if try_verify_cached(header, network, height, hash)? {
++        return Ok(());
 +    }
-+
++    verify_light(header, network, height, hash)
++}
++/// Called only after the state has validated the actual committed parent context.
++pub fn verify_after_context(
++    header: &Header,
++    network: &Network,
++    height: &Height,
++    hash: &Hash,
++    tip: Height,
++) -> Result<(), super::VerifyBlockError> {
++    let (th, difficulty) = validate_header(header, network, height, hash)?;
 +    let params = pow_params_for_network(network);
 +    let epoch = params.epoch_from_height(u64::from(height.0));
-+    let dataset = EPOCH_CACHE.get_or_generate(params, epoch);
-+
-+    th.validate_pow_cached(&dataset, u64::from(height.0))
-+        .map_err(|_| {
-+            BlockError::DifficultyFilter(*height, *hash, difficulty_threshold, network.clone())
-+        })?;
-+
-+    Ok(())
++    let tip_epoch = params.epoch_from_height(u64::from(tip.0));
++    EPOCH_CACHE.set_tip(params, tip_epoch, in_prewarm_window(params, tip));
++    if epoch == tip_epoch || Some(epoch) == tip_epoch.checked_add(1) {
++        if let Some(ds) = EPOCH_CACHE.generate_if_admitted(params, epoch) {
++            th.validate_pow_cached(&ds, u64::from(height.0))
++                .map_err(|_| {
++                    BlockError::DifficultyFilter(*height, *hash, difficulty, network.clone())
++                })?;
++            return Ok(());
++        }
++    }
++    verify_light(header, network, height, hash)
++}
++fn in_prewarm_window(params: Params, height: Height) -> bool {
++    let window = if params.epoch_blocks >= Params::MAINNET.epoch_blocks {
++        256
++    } else {
++        (params.epoch_blocks / 4).max(1)
++    };
++    u64::from(height.0) % params.epoch_blocks >= params.epoch_blocks.saturating_sub(window)
++}
++impl EpochLruCache {
++    /// Spawn at most one background generator. Cache hits never acquire gen_lock.
++    fn prewarm(self: &Arc<Self>, params: Params, next_epoch: u64) {
++        #[cfg(test)]
++        if params.d != Params::TINY.d {
++            return;
++        }
++        if self.try_get(params, next_epoch).is_some()
++            || self
++                .prewarming
++                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
++                .is_err()
++        {
++            return;
++        }
++        let cache = Arc::clone(self);
++        if std::thread::Builder::new()
++            .name("pow-epoch-prewarm".into())
++            .spawn(move || {
++                struct Reset(Arc<EpochLruCache>);
++                impl Drop for Reset {
++                    fn drop(&mut self) {
++                        self.0.prewarming.store(false, Ordering::Release);
++                    }
++                }
++                let _reset = Reset(Arc::clone(&cache));
++                let _ = cache.generate_if_admitted(params, next_epoch);
++            })
++            .is_err()
++        {
++            self.prewarming.store(false, Ordering::Release);
++        }
++    }
++}
++/// Nonblocking single-flight prewarm; disabled for non-TINY unit-test datasets.
++pub fn prewarm_epoch_async(params: Params, next_epoch: u64) {
++    EPOCH_CACHE.prewarm(params, next_epoch);
++}
++pub fn observe_tip(network: &Network, height: Height) {
++    let params = pow_params_for_network(network);
++    let epoch = params.epoch_from_height(u64::from(height.0));
++    let warm = in_prewarm_window(params, height);
++    EPOCH_CACHE.set_tip(params, epoch, warm);
++    if warm {
++        if let Some(next) = epoch.checked_add(1) {
++            prewarm_epoch_async(params, next);
++        }
++    }
 +}
 +
 +#[cfg(test)]
@@ -2434,6 +2874,109 @@ index 0000000000000000000000000000000000000000..014d54fd1149b5a43cd8f8acb6b8d294
 +        serialization::{ZcashDeserialize, ZcashSerialize},
 +        work::{difficulty::CompactDifficulty, equihash::Solution},
 +    };
++
++    #[test]
++    fn cold_light_cache_throttles_new_epochs_but_allows_hits() {
++        let light_cache = Mutex::new(LightLru {
++            entries: VecDeque::with_capacity(2),
++            last_generation: None,
++        });
++        let first = light_dataset_in(&light_cache, Params::TINY, 100).expect("first cold cache is admitted");
++        let hit = light_dataset_in(&light_cache, Params::TINY, 100).expect("cache hits bypass cooldown");
++        assert!(Arc::ptr_eq(&first, &hit));
++        assert!(matches!(
++            light_dataset_in(&light_cache, Params::TINY, 101),
++            Err("light PoW cache admission rate limited; retry")
++        ));
++        {
++            let mut cache = light_cache.lock().unwrap();
++            assert_eq!(cache.entries.len(), 1, "rejected miss must not generate a cache");
++            cache.last_generation =
++                Some(Instant::now() - LIGHT_CACHE_GENERATION_COOLDOWN - Duration::from_secs(1));
++        }
++        let second = light_dataset_in(&light_cache, Params::TINY, 101).expect("miss admitted after cooldown");
++        assert!(!Arc::ptr_eq(&first, &second));
++        drop((first, hit, second));
++        let mut cache = light_cache.lock().unwrap();
++        cache.entries.clear();
++        cache.last_generation = None;
++    }
++
++    #[test]
++    fn cold_mainnet_64mib_light_cache_cooldown_and_invalid_pow_score() {
++        let light_cache = Mutex::new(LightLru {
++            entries: VecDeque::with_capacity(2),
++            last_generation: None,
++        });
++        let net = Network::new_default_testnet();
++        let make_invalid_hdr = |height: u32, nonce: u64| {
++            let mut nonce32 = [0u8; 32];
++            nonce32[0..8].copy_from_slice(&nonce.to_le_bytes());
++            Header {
++                version: tensorhash::header::HEADER_VERSION_V1,
++                previous_block_hash: genesis::testnet_genesis_hash(),
++                merkle_root: merkle::Root([height as u8; 32]),
++                commitment_bytes: [0x22u8; 32].into(),
++                time: Utc
++                    .timestamp_opt(genesis::TESTNET_GENESIS_TIMESTAMP + i64::from(height) * 15, 0)
++                    .single()
++                    .unwrap(),
++                difficulty_threshold: CompactDifficulty::from_raw_bits(
++                    genesis::TESTNET_GENESIS_BITS,
++                ),
++                nonce: nonce32.into(),
++                solution: Solution::TensorHash,
++            }
++        };
++
++        // 1. First cold 64 MiB MAINNET LightCache miss is admitted.
++        let lc1 = light_dataset_in(&light_cache, Params::MAINNET, 1)
++            .expect("first cold 64 MiB LightCache miss must be admitted");
++        assert_eq!(lc1.params().light_cache_rows, 65_536);
++
++        // 2. Immediate cold miss for a different epoch is rate-limited in < 50ms without generating 64 MiB.
++        let t0 = Instant::now();
++        let throttled = light_dataset_in(&light_cache, Params::MAINNET, 2);
++        assert_eq!(
++            throttled.err(),
++            Some("light PoW cache admission rate limited; retry"),
++            "expected cooldown rate limit"
++        );
++        assert!(
++            t0.elapsed() < Duration::from_millis(50),
++            "rate-limited miss must reject immediately, took {:?}",
++            t0.elapsed()
++        );
++        assert_eq!(
++            light_cache.lock().unwrap().entries.len(),
++            1,
++            "rate-limited miss must not allocate a second 64 MiB cache"
++        );
++
++        // 3. Same-epoch hit bypasses cooldown and reuses the existing 64 MiB LightCache.
++        let lc1_hit = light_dataset_in(&light_cache, Params::MAINNET, 1)
++            .expect("same-epoch hit must bypass cooldown");
++        assert!(Arc::ptr_eq(&lc1, &lc1_hit));
++
++        // 4. Invalid PoW evaluated on the 64 MiB LightCache fails target check and scores 100 (ban threshold).
++        let hdr1 = make_invalid_hdr(16_384, 7);
++        let (th1, diff1) = validate_header(&hdr1, &net, &Height(16_384), &hdr1.hash()).unwrap();
++        let target1 = th1.target_le().unwrap();
++        assert!(!tensorhash::meets_target(
++            &lc1.eval(16_384, &th1.header_hash(), th1.nonce),
++            &target1
++        ));
++        let err: crate::block::VerifyBlockError =
++            BlockError::DifficultyFilter(Height(16_384), hdr1.hash(), diff1, net.clone()).into();
++        assert_eq!(
++            err.misbehavior_score(),
++            100,
++            "invalid TensorHash PoW must score 100 (ban threshold)"
++        );
++
++        drop((lc1, lc1_hit));
++        light_cache.lock().unwrap().entries.clear();
++    }
 +
 +    #[test]
 +    fn regtest_genesis_roundtrips_116_bytes_and_matches_network_hash() {
@@ -2586,7 +3129,10 @@ index 0000000000000000000000000000000000000000..014d54fd1149b5a43cd8f8acb6b8d294
 +        assert_eq!(testnet.genesis_hash(), genesis::testnet_genesis_hash());
 +        assert_ne!(testnet.genesis_hash(), regtest.genesis_hash());
 +        assert_eq!(testnet.checkpoint_list().max_height(), Height(0));
-+        assert_eq!(NetworkUpgrade::current(&testnet, Height(1)), NetworkUpgrade::Nu8);
++        assert_eq!(
++            NetworkUpgrade::current(&testnet, Height(1)),
++            NetworkUpgrade::Nu8
++        );
 +
 +        // 2. Testnet-0 canonical 116-byte genesis header & ASERT anchor bits (diff = 16,777,216)
 +        let gen_blk = genesis::testnet_genesis_block();
@@ -2595,7 +3141,10 @@ index 0000000000000000000000000000000000000000..014d54fd1149b5a43cd8f8acb6b8d294
 +            .header
 +            .zcash_serialize(&mut gen_hdr_bytes)
 +            .expect("testnet genesis header serializes");
-+        assert_eq!(gen_hdr_bytes.len(), tensorhash::header::CANONICAL_HEADER_BYTES);
++        assert_eq!(
++            gen_hdr_bytes.len(),
++            tensorhash::header::CANONICAL_HEADER_BYTES
++        );
 +        assert_eq!(
 +            tensorhash::header::difficulty_to_compact(genesis::TESTNET_GENESIS_ANCHOR_DIFF),
 +            genesis::TESTNET_GENESIS_BITS
@@ -2650,12 +3199,9 @@ index 0000000000000000000000000000000000000000..014d54fd1149b5a43cd8f8acb6b8d294
 +                    Some(Amount::try_from(expected_zat).unwrap()),
 +                    "dev fund mismatch at height {h}"
 +                );
-+                let addr = funding_stream_address(
-+                    Height(h),
-+                    &testnet,
-+                    FundingStreamReceiver::MajorGrants,
-+                )
-+                .expect("dev fund address must resolve across all 3 years");
++                let addr =
++                    funding_stream_address(Height(h), &testnet, FundingStreamReceiver::MajorGrants)
++                        .expect("dev fund address must resolve across all 3 years");
 +                assert_eq!(addr.to_string(), expected_dev_addr);
 +            }
 +        };
@@ -2713,6 +3259,21 @@ index 0000000000000000000000000000000000000000..014d54fd1149b5a43cd8f8acb6b8d294
 +    }
 +
 +    #[test]
++    fn epoch_cache_hits_update_eviction_order() {
++        let cache = EpochLruCache::new();
++        let first = cache.get_or_generate(Params::TINY, 0);
++        let second = cache.get_or_generate(Params::TINY, 1);
++        let first_weak = Arc::downgrade(&first);
++        let second_weak = Arc::downgrade(&second);
++        drop(first);
++        drop(second);
++        drop(cache.get_or_generate(Params::TINY, 0));
++        drop(cache.get_or_generate(Params::TINY, 2));
++        assert!(first_weak.upgrade().is_some());
++        assert!(second_weak.upgrade().is_none());
++    }
++
++    #[test]
 +    fn epoch_cache_single_flight_and_pre_eviction() {
 +        use std::sync::Barrier;
 +
@@ -2732,7 +3293,11 @@ index 0000000000000000000000000000000000000000..014d54fd1149b5a43cd8f8acb6b8d294
 +            handles.into_iter().map(|h| h.join().unwrap()).collect()
 +        });
 +
-+        assert_eq!(cache.generation_count(), 1, "single-flight must generate epoch 0 once");
++        assert_eq!(
++            cache.generation_count(),
++            1,
++            "single-flight must generate epoch 0 once"
++        );
 +        for ds in &datasets[1..] {
 +            assert!(
 +                Arc::ptr_eq(&datasets[0], ds),
@@ -2748,7 +3313,11 @@ index 0000000000000000000000000000000000000000..014d54fd1149b5a43cd8f8acb6b8d294
 +        assert_eq!(cache.generation_count(), 2);
 +        let _ = cache.get_or_generate(Params::TINY, 0);
 +        let _ = cache.get_or_generate(Params::TINY, 1);
-+        assert_eq!(cache.generation_count(), 2, "cached hits must not regenerate");
++        assert_eq!(
++            cache.generation_count(),
++            2,
++            "cached hits must not regenerate"
++        );
 +
 +        // Load epoch 2: epoch 0 must be evicted and dropped, leaving [1, 2].
 +        let ds2 = cache.get_or_generate(Params::TINY, 2);
@@ -2762,8 +3331,315 @@ index 0000000000000000000000000000000000000000..014d54fd1149b5a43cd8f8acb6b8d294
 +        assert_eq!(cache.generation_count(), 3);
 +    }
 +}
+diff --git a/zebra-consensus/src/block/tests.rs b/zebra-consensus/src/block/tests.rs
+index 649987b..f95bc67 100644
+--- a/zebra-consensus/src/block/tests.rs
++++ b/zebra-consensus/src/block/tests.rs
+@@ -1020,6 +1020,30 @@ fn duplicate_transaction_scores_misbehavior_through_both_verifier_paths() {
+     assert_eq!(RouterError::from(checkpoint_error).misbehavior_score(), 100);
+ }
+ 
++#[test]
++fn invalid_pow_scores_through_both_verifier_paths() {
++    use crate::{checkpoint::VerifyCheckpointError, router::RouterError};
++    let network = Network::Mainnet;
++    let error = BlockError::DifficultyFilter(
++        Height(1),
++        zebra_chain::block::Hash([1; 32]),
++        network.target_difficulty_limit(),
++        network,
++    );
++    assert_eq!(
++        VerifyBlockError::from(error.clone()).misbehavior_score(),
++        100
++    );
++    assert_eq!(
++        RouterError::from(VerifyBlockError::from(error.clone())).misbehavior_score(),
++        100
++    );
++    assert_eq!(
++        RouterError::from(VerifyCheckpointError::from(error)).misbehavior_score(),
++        100
++    );
++}
++
+ #[test]
+ fn verify_block_error_misbehavior_scores() {
+     use crate::router::RouterError;
+diff --git a/zebra-consensus/src/block/tests/mining_candidate.rs b/zebra-consensus/src/block/tests/mining_candidate.rs
+index e0c087b..742447f 100644
+--- a/zebra-consensus/src/block/tests/mining_candidate.rs
++++ b/zebra-consensus/src/block/tests/mining_candidate.rs
+@@ -139,12 +139,8 @@ async fn mining_candidate_needs_a_body_that_is_bound_to_its_header() {
+         let block = Arc::new(block);
+         let verify = tokio::spawn(verifier.oneshot(Request::Commit(block.clone())));
+ 
+-        state
+-            .expect_request(zs::Request::KnownBlock(block.hash()))
+-            .await
+-            .respond(zs::Response::KnownBlock(None));
+-
+-        // A request for early work is never answered here, so it would time out.
++        // A forged body or out-of-window timestamp is rejected before any state query,
++        // including KnownBlock, CheckPowContext, and MiningCandidate.
+         let result = tokio::time::timeout(Duration::from_secs(10), verify)
+             .await
+             .expect("the block is rejected without a request for early work")
+diff --git a/zebra-consensus/src/block/tests/proposals.rs b/zebra-consensus/src/block/tests/proposals.rs
+index 654f60e..ad39b07 100644
+--- a/zebra-consensus/src/block/tests/proposals.rs
++++ b/zebra-consensus/src/block/tests/proposals.rs
+@@ -5,15 +5,15 @@ use std::{collections::HashMap, sync::Arc};
+ use tower::{Service, ServiceExt};
+ 
+ use zebra_chain::{
+-    amount::{Amount, DeferredPoolBalanceChange, NonNegative},
+-    block::{Block, Height},
++    amount::DeferredPoolBalanceChange,
++    block::{genesis, Block, Hash, Header, Height},
+     parameters::{
+         testnet::{self, ConfiguredActivationHeights},
+         Network, NetworkUpgrade,
+     },
+-    serialization::ZcashDeserialize,
+     transaction::{LockTime, Transaction, UnminedTxId},
+     transparent,
++    work::{difficulty::CompactDifficulty, equihash::Solution},
+ };
+ use zebra_state as zs;
+ use zebra_test::mock_service::{MockService, PanicAssertion};
+@@ -23,8 +23,7 @@ use crate::{
+     transaction, BoxError,
+ };
+ 
+-/// The height that the test network's halving-preserving issuance starts at. From this height,
+-/// the state checks the block subsidy, so the block verifier accepts any coinbase.
++/// Height used by the synthetic block and its test network.
+ const BLOCK_HEIGHT: Height = Height(10);
+ 
+ /// Returns a network without proof of work, where blocks at [`BLOCK_HEIGHT`] can pay any subsidy.
+@@ -50,9 +49,6 @@ pub(super) fn network() -> Network {
+ 
+ /// Returns a coinbase-only block at [`BLOCK_HEIGHT`], with `nonce` in its header.
+ pub(super) fn block(nonce: u8) -> Arc<Block> {
+-    let mut block = Block::zcash_deserialize(&zebra_test::vectors::BLOCK_MAINNET_1_BYTES[..])
+-        .expect("block is valid");
+-
+     let coinbase = Transaction::test_v4(
+         vec![transparent::Input::Coinbase {
+             height: BLOCK_HEIGHT,
+@@ -60,19 +56,35 @@ pub(super) fn block(nonce: u8) -> Arc<Block> {
+             sequence: u32::MAX,
+         }],
+         vec![transparent::Output {
+-            value: Amount::<NonNegative>::try_from(1).expect("amount is valid"),
++            value: zebra_chain::parameters::subsidy::block_subsidy(BLOCK_HEIGHT, &network())
++                .expect("test subsidy is valid"),
+             lock_script: transparent::Script::new(&[]),
+         }],
+         LockTime::unlocked(),
+         BLOCK_HEIGHT,
+     );
+-    block.transactions = vec![Arc::new(coinbase)];
+-
+-    let header = Arc::make_mut(&mut block.header);
+-    header.merkle_root = block.transactions.iter().map(|tx| tx.hash()).collect();
+-    header.nonce = [nonce; 32].into();
++    let mut nonce32 = [0u8; 32];
++    nonce32[..usize::from(nonce)].fill(nonce);
++
++    let header = Header {
++        version: tensorhash::header::HEADER_VERSION_V1,
++        previous_block_hash: Hash([0u8; 32]),
++        merkle_root: coinbase.hash().0.into(),
++        commitment_bytes: [0u8; 32].into(),
++        time: chrono::DateTime::from_timestamp(
++            genesis::REGTEST_GENESIS_TIMESTAMP + 75 * i64::from(BLOCK_HEIGHT.0),
++            0,
++        )
++        .expect("proposal fixture timestamp is valid"),
++        difficulty_threshold: CompactDifficulty::from_raw_bits(genesis::REGTEST_GENESIS_BITS),
++        nonce: nonce32.into(),
++        solution: Solution::TensorHash,
++    };
+ 
+-    Arc::new(block)
++    Arc::new(Block {
++        header: Arc::new(header),
++        transactions: vec![Arc::new(coinbase)],
++    })
+ }
+ 
+ /// Returns [`block()`] with a v5 coinbase transaction that has `coinbase_data` in its input.
+@@ -82,6 +94,9 @@ pub(super) fn block(nonce: u8) -> Arc<Block> {
+ fn block_with_v5_coinbase(nonce: u8, coinbase_data: u8) -> Arc<Block> {
+     let mut block = (*block(nonce)).clone();
+ 
++    // A V5 coinbase must also commit to the height that its header commits to. This fixture is
++    // only used to compare transaction IDs and authorizing data, so its Merkle root is updated
++    // after replacing the transaction.
+     let coinbase = Transaction::test_v5(
+         NetworkUpgrade::current(&network(), BLOCK_HEIGHT),
+         vec![transparent::Input::Coinbase {
+@@ -102,6 +117,69 @@ fn block_with_v5_coinbase(nonce: u8, coinbase_data: u8) -> Arc<Block> {
+ }
+ 
+ pub(super) type MockState = MockService<zs::Request, zs::Response, PanicAssertion, BoxError>;
++
++#[test]
++fn proposal_fixture_passes_early_header_checks() {
++    let block = block(0);
++    let network = network();
++    let hash = block.hash();
++    let height = block.coinbase_height().expect("height");
++    super::super::check::coinbase_height_is_committed(&block, height).unwrap();
++    super::super::check::time_is_valid_at(&block.header, chrono::Utc::now(), &height, &hash)
++        .unwrap();
++    super::super::tensorhash_pow::validate_header(&block.header, &network, &height, &hash).unwrap();
++    super::super::check::difficulty_threshold_is_valid(&block.header, &network, &height, &hash)
++        .unwrap();
++}
++#[tokio::test]
++async fn mismatched_body_is_rejected_before_state_admission() {
++    let network = network();
++    let state: MockState = MockService::build().for_unit_tests();
++    let transactions: MockTransactionVerifier = MockService::build().for_unit_tests();
++    let mut verifier = SemanticBlockVerifier::new(&network, state, transactions);
++    let mut forged = (*block(0)).clone();
++    Arc::make_mut(&mut forged.header).merkle_root = [0x55; 32].into();
++    let result = verifier
++        .ready()
++        .await
++        .unwrap()
++        .call(Request::Commit(Arc::new(forged)))
++        .await;
++    assert!(matches!(
++        result,
++        Err(VerifyBlockError::Block {
++            source: crate::error::BlockError::BadMerkleRoot { .. }
++        })
++    ));
++}
++
++#[tokio::test]
++async fn unknown_parent_outside_active_epochs_is_not_admitted() {
++    let network = network();
++    let block = block(0);
++    let hash = block.hash();
++    let mut state: MockState = MockService::build().for_unit_tests();
++    let mut service = state.clone();
++    let admission =
++        super::super::admit_pow_context(&mut service, &block, &network, Height(10), hash);
++    let answer = async {
++        state
++            .expect_request_that(|r| matches!(r, zs::Request::CheckPowContext { .. }))
++            .await
++            .respond(zs::Response::PowContext {
++                parent_exists: false,
++                tip_height: Some(Height(16_384 * 4)),
++            });
++    };
++    let (result, ()) = tokio::join!(admission, answer);
++    let error = result.expect_err("old unknown parent must not be admitted");
++    assert_eq!(
++        error.misbehavior_score(),
++        0,
++        "local admission limits must not punish peers"
++    );
++}
++
+ pub(super) type MockTransactionVerifier =
+     MockService<transaction::BlockRequest, transaction::BlockResponse, PanicAssertion, BoxError>;
+ 
+@@ -167,12 +245,18 @@ async fn verify_block(
+         })
+         .await
+         .respond(zs::Response::Committed(block.hash()));
++    state
++        .expect_request(zs::Request::Tip)
++        .await
++        .respond(zs::Response::Tip(Some((BLOCK_HEIGHT, block.hash()))));
+ }
+ 
+ /// Answers the commit of a validation result for `solved`, checking that the result was rebound
+ /// to `solved`.
+ async fn commit_solved_proposal(state: &mut MockState, solved: &Arc<Block>) {
+     let expected = solved.clone();
++    // The verifier finds the solved proposal before its known-block check. The commit still
++    // rejects a duplicate, so this does not remove the state's final duplicate protection.
+     state
+         .expect_request_that(move |request| {
+             let zs::Request::CommitContextuallyVerifiedBlock(contextual) = request else {
+@@ -184,6 +268,10 @@ async fn commit_solved_proposal(state: &mut MockState, solved: &Arc<Block>) {
+         })
+         .await
+         .respond(zs::Response::Committed(solved.hash()));
++    state
++        .expect_request(zs::Request::Tip)
++        .await
++        .respond(zs::Response::Tip(Some((BLOCK_HEIGHT, solved.hash()))));
+ }
+ 
+ /// A block that was validated as a proposal, and then solved, is committed with the proposal's
+@@ -215,8 +303,8 @@ async fn solved_proposal_is_committed_without_validating_it_again() {
+         Some(proposal.hash())
+     );
+ 
+-    // The solved proposal only needs the state to commit the proposal's validation result. That
+-    // is its only state request: the commit rejects a block that is already in the state.
++    // The solved proposal only needs the state to commit the proposal's validation result.
++    // The tip read that arms epoch prewarming is non-consensus bookkeeping.
+     let verify = tokio::spawn(
+         verifier
+             .ready()
+@@ -432,14 +520,10 @@ async fn proposal_with_changed_authorizing_data_is_verified_like_any_other_block
+ async fn solved_proposal_needs_valid_proof_of_work() {
+     let _init_guard = zebra_test::init();
+ 
+-    // The Canopy activation block is the first Mainnet block that the semantic verifier accepts,
+-    // and its only transaction is its coinbase.
+-    let network = Network::Mainnet;
+-    let solved = Arc::new(
+-        Block::zcash_deserialize(&zebra_test::vectors::BLOCK_MAINNET_1046400_BYTES[..])
+-            .expect("block is valid"),
+-    );
+-    assert_eq!(solved.transactions.len(), 1);
++    // The no-PoW test network isolates proposal bookkeeping. The synthetic block is not used
++    // as a consensus vector; its canonical header is constructed directly.
++    let network = network();
++    let solved = block(1);
+     let with_nonce = |nonce: u8| {
+         let mut block = (*solved).clone();
+         Arc::make_mut(&mut block.header).nonce = [nonce; 32].into();
+@@ -629,15 +713,20 @@ async fn solved_proposal_is_verified_like_any_other_block_while_it_is_committed(
+         .await
+         .respond_error(duplicate_block_error());
+ 
+-    let error = second
+-        .await
+-        .expect("the verifier doesn't panic")
+-        .expect_err("the state is committing the block");
+-    assert!(error.is_duplicate_request(), "unexpected error: {error:?}");
+-
+     first_commit.respond(zs::Response::Committed(solved.hash()));
++    state
++        .expect_request(zs::Request::Tip)
++        .await
++        .respond(zs::Response::Tip(Some((BLOCK_HEIGHT, solved.hash()))));
+     assert_eq!(
+         first.await.expect("the verifier doesn't panic").ok(),
+         Some(solved.hash())
+     );
++
++    let error = second
++        .await
++        .expect("the verifier doesn't panic")
++        .expect_err("the state is committing the block");
++    assert!(error.is_duplicate_request(), "unexpected error: {error:?}");
++    state.expect_no_requests().await;
+ }
 diff --git a/zebra-consensus/src/checkpoint.rs b/zebra-consensus/src/checkpoint.rs
-index 2af7ee254191a5498801e45a7af024c36c6519ef..a04994342f1b538003ef23d43dcc638d5bd94984 100644
+index 2af7ee2..1a59395 100644
 --- a/zebra-consensus/src/checkpoint.rs
 +++ b/zebra-consensus/src/checkpoint.rs
 @@ -713,7 +713,7 @@ where
@@ -2775,7 +3651,31 @@ index 2af7ee254191a5498801e45a7af024c36c6519ef..a04994342f1b538003ef23d43dcc638d
          &self,
          block: Arc<Block>,
      ) -> Result<CheckpointVerifiedBlock, VerifyCheckpointError> {
-@@ -729,9 +729,26 @@ where
+@@ -722,6 +722,23 @@ where
+             .coinbase_height()
+             .ok_or(VerifyCheckpointError::CoinbaseHeight { hash })?;
+ 
++        crate::block::check::coinbase_height_is_committed(&block, height)?;
++        crate::block::check::body_matches_header(&block)?;
++        self.check_height(height)?;
++        crate::block::tensorhash_pow::validate_header(
++            &block.header,
++            &self.network,
++            &height,
++            &hash,
++        )?;
++        crate::block::check::time_is_valid_at(&block.header, chrono::Utc::now(), &height, &hash)
++            .map_err(VerifyBlockError::Time)?;
++        if height == block::Height(0) && hash != self.network.genesis_hash() {
++            return Err(VerifyCheckpointError::UnexpectedSideChain {
++                expected: self.network.genesis_hash(),
++                found: hash,
++            });
++        }
+         if self.network.disable_pow() {
+             crate::block::check::difficulty_threshold_is_valid(
+                 &block.header,
+@@ -729,9 +746,26 @@ where
                  &height,
                  &hash,
              )?;
@@ -2805,7 +3705,7 @@ index 2af7ee254191a5498801e45a7af024c36c6519ef..a04994342f1b538003ef23d43dcc638d
  
          crate::block::check::coinbase_height_is_committed(&block, height)?;
 diff --git a/zebra-network/src/config.rs b/zebra-network/src/config.rs
-index b24c7a3940d12829ebbc242c5f6b483d4d05bd0a..f46bb2a4c6d7532fb5264f811b34a139c5022ff7 100644
+index b24c7a3..f46bb2a 100644
 --- a/zebra-network/src/config.rs
 +++ b/zebra-network/src/config.rs
 @@ -55,19 +55,10 @@ use peer_cache::PeerCache;
@@ -2842,7 +3742,7 @@ index b24c7a3940d12829ebbc242c5f6b483d4d05bd0a..f46bb2a4c6d7532fb5264f811b34a139
                  .expect("Hardcoded address should be parseable"),
              external_addr: None,
 diff --git a/zebra-rpc/Cargo.toml b/zebra-rpc/Cargo.toml
-index 352e76d7d112f60a80430f6be4f6d8a2eede2cf0..19929b197c6096b34b73f47bb8322ed75e6f9d4b 100644
+index 352e76d..19929b1 100644
 --- a/zebra-rpc/Cargo.toml
 +++ b/zebra-rpc/Cargo.toml
 @@ -41,6 +41,7 @@ proptest-impl = [
@@ -2853,8 +3753,41 @@ index 352e76d7d112f60a80430f6be4f6d8a2eede2cf0..19929b197c6096b34b73f47bb8322ed7
  chrono = { workspace = true }
  futures = { workspace = true }
  
+diff --git a/zebra-rpc/src/methods.rs b/zebra-rpc/src/methods.rs
+index 03797f8..a8c3b74 100644
+--- a/zebra-rpc/src/methods.rs
++++ b/zebra-rpc/src/methods.rs
+@@ -3369,6 +3369,28 @@ where
+             .ok_or_error(0, "coinbase height not found")?;
+         let block_hash = block.hash();
+ 
++        // RPC must not leave unknown-parent verification tasks waiting in the background.
++        // This read-only request checks height, MTP and exact ASERT bits without a DAG.
++        match self
++            .read_state
++            .clone()
++            .oneshot(ReadRequest::CheckPowContext {
++                header: block.header.clone(),
++                height,
++            })
++            .await
++        {
++            Ok(zebra_state::ReadResponse::PowContext {
++                parent_exists: true,
++                ..
++            }) => {}
++            _ => {
++                return Ok(
++                    SubmitBlockResponse::from(SubmitBlockErrorResponse::Rejected).with_metrics(),
++                )
++            }
++        }
++
+         // The request is boxed, so it can move to another task if it outlasts this call.
+         let mut commit = Box::pin(async move {
+             let response = block_verifier_router
 diff --git a/zebra-rpc/src/methods/types/get_block_template.rs b/zebra-rpc/src/methods/types/get_block_template.rs
-index 825b7d5dcc67d5bbae97ba61e4f2fb555924fb17..08dcef46873df8b32ebb03e1fc8611f9a7bdebf0 100644
+index 825b7d5..08dcef4 100644
 --- a/zebra-rpc/src/methods/types/get_block_template.rs
 +++ b/zebra-rpc/src/methods/types/get_block_template.rs
 @@ -1292,7 +1292,7 @@ where
@@ -2867,7 +3800,7 @@ index 825b7d5dcc67d5bbae97ba61e4f2fb555924fb17..08dcef46873df8b32ebb03e1fc8611f9
      }
  
 diff --git a/zebra-state/Cargo.toml b/zebra-state/Cargo.toml
-index 7afc73b787b96441703967c28a6c9cba3133e2c8..0bc096d315887f2530b6ec4153c3ec3206b5a3a2 100644
+index 7afc73b..0bc096d 100644
 --- a/zebra-state/Cargo.toml
 +++ b/zebra-state/Cargo.toml
 @@ -35,6 +35,7 @@ proptest-impl = [
@@ -2878,8 +3811,146 @@ index 7afc73b787b96441703967c28a6c9cba3133e2c8..0bc096d315887f2530b6ec4153c3ec32
  bincode = { workspace = true }
  chrono = { workspace = true }
  futures = { workspace = true }
+diff --git a/zebra-state/src/request.rs b/zebra-state/src/request.rs
+index 55b8aea..8f42ed2 100644
+--- a/zebra-state/src/request.rs
++++ b/zebra-state/src/request.rs
+@@ -906,6 +906,15 @@ impl MappedRequest for AwaitUtxoRequest {
+ /// A query about or modification to the chain state, via the
+ /// [`StateService`](crate::service::StateService).
+ pub enum Request {
++    /// Read-only parent/height/MTP/ASERT admission check before a PoW cache miss.
++    /// Missing parents are reported without scheduling or allocating any PoW work.
++    CheckPowContext {
++        /// Canonical candidate header, whose parent must already be committed.
++        header: Arc<block::Header>,
++        /// Coinbase-authenticated height claimed by the candidate.
++        height: block::Height,
++    },
++
+     /// Performs contextual validation of the given semantically verified block,
+     /// committing it to the state if successful.
+     ///
+@@ -1262,6 +1271,7 @@ impl Request {
+             Request::CommitCheckpointVerifiedBlock(_) => "commit_checkpoint_verified_block",
+             Request::AwaitUtxo(_) => "await_utxo",
+             Request::Depth(_) => "depth",
++            Request::CheckPowContext { .. } => "check_pow_context",
+             Request::Tip => "tip",
+             Request::BlockLocator => "block_locator",
+             Request::Transaction(_) => "transaction",
+@@ -1302,6 +1312,15 @@ impl Request {
+ /// A read-only query about the chain state, via the
+ /// [`ReadStateService`](crate::service::ReadStateService).
+ pub enum ReadRequest {
++    /// Read-only parent/height/MTP/ASERT admission check before a PoW cache miss.
++    /// Missing parents are reported without scheduling or allocating any PoW work.
++    CheckPowContext {
++        /// Canonical candidate header, whose parent must already be committed.
++        header: Arc<block::Header>,
++        /// Coinbase-authenticated height claimed by the candidate.
++        height: block::Height,
++    },
++
+     /// Returns [`ReadResponse::UsageInfo(num_bytes: u64)`](ReadResponse::UsageInfo)
+     /// with the current disk space usage in bytes.
+     UsageInfo,
+@@ -1884,6 +1903,7 @@ impl ReadRequest {
+     pub fn variant_name(&self) -> &'static str {
+         match self {
+             ReadRequest::UsageInfo => "usage_info",
++            ReadRequest::CheckPowContext { .. } => "check_pow_context",
+             ReadRequest::Tip => "tip",
+             ReadRequest::TipPoolValues => "tip_pool_values",
+             ReadRequest::BlockInfo(_) => "block_info",
+@@ -1959,6 +1979,9 @@ impl TryFrom<Request> for ReadRequest {
+ 
+     fn try_from(request: Request) -> Result<ReadRequest, Self::Error> {
+         match request {
++            Request::CheckPowContext { header, height } => {
++                Ok(ReadRequest::CheckPowContext { header, height })
++            }
+             Request::Tip => Ok(ReadRequest::Tip),
+             Request::Depth(hash) => Ok(ReadRequest::Depth(hash)),
+             Request::BestChainNextMedianTimePast => Ok(ReadRequest::BestChainNextMedianTimePast),
+diff --git a/zebra-state/src/response.rs b/zebra-state/src/response.rs
+index 80164a8..8e6acd4 100644
+--- a/zebra-state/src/response.rs
++++ b/zebra-state/src/response.rs
+@@ -131,6 +131,14 @@ impl Eq for MiningCandidateChanges {}
+ #[derive(Clone, Debug, PartialEq, Eq)]
+ /// A response to a [`StateService`](crate::service::StateService) [`Request`].
+ pub enum Response {
++    /// Parent admission result and the committed best-tip height from the same snapshot.
++    PowContext {
++        /// True only after parent height, MTP, drift, and exact ASERT validation.
++        parent_exists: bool,
++        /// Best committed height from the same non-finalized snapshot.
++        tip_height: Option<block::Height>,
++    },
++
+     /// Response to [`Request::MiningCandidate`].
+     ///
+     /// `None` if nothing is subscribed to early mining work, or if the state is already
+@@ -489,6 +497,14 @@ impl Eq for NonFinalizedBlocksListener {}
+ /// A response to a read-only
+ /// [`ReadStateService`](crate::service::ReadStateService)'s [`ReadRequest`].
+ pub enum ReadResponse {
++    /// Parent admission result and the committed best-tip height from the same snapshot.
++    PowContext {
++        /// True only after parent height, MTP, drift, and exact ASERT validation.
++        parent_exists: bool,
++        /// Best committed height from the same non-finalized snapshot.
++        tip_height: Option<block::Height>,
++    },
++
+     /// Response to [`ReadRequest::UsageInfo`] with the current best chain tip.
+     UsageInfo(u64),
+ 
+@@ -754,6 +770,7 @@ impl TryFrom<ReadResponse> for Response {
+ 
+     fn try_from(response: ReadResponse) -> Result<Response, Self::Error> {
+         match response {
++            ReadResponse::PowContext { parent_exists, tip_height } => Ok(Response::PowContext { parent_exists, tip_height }),
+             ReadResponse::Tip(height_and_hash) => Ok(Response::Tip(height_and_hash)),
+             ReadResponse::Depth(depth) => Ok(Response::Depth(depth)),
+             ReadResponse::BestChainNextMedianTimePast(median_time_past) => Ok(Response::BestChainNextMedianTimePast(median_time_past)),
+diff --git a/zebra-state/src/service.rs b/zebra-state/src/service.rs
+index 569bdd1..848ddd1 100644
+--- a/zebra-state/src/service.rs
++++ b/zebra-state/src/service.rs
+@@ -1763,6 +1763,7 @@ impl Service<Request> for StateService {
+ 
+             // Runs concurrently using the ReadStateService
+             Request::Tip
++            | Request::CheckPowContext { .. }
+             | Request::Depth(_)
+             | Request::BestChainNextMedianTimePast
+             | Request::BestChainBlockHash(_)
+@@ -1853,6 +1854,21 @@ impl Service<ReadRequest> for ReadStateService {
+         };
+ 
+         let request_handler = move || match req {
++            ReadRequest::CheckPowContext { header, height } => {
++                let snapshot = state.latest_non_finalized_state();
++                let parent_exists = read::difficulty::check_pow_context(
++                    &snapshot,
++                    &state.db,
++                    &state.network,
++                    &header,
++                    height,
++                )?;
++                Ok(ReadResponse::PowContext {
++                    parent_exists,
++                    tip_height: read::best_tip(&snapshot, &state.db).map(|(height, _)| height),
++                })
++            }
++
+             ReadRequest::CheckBestTipHeader { header, height } => {
+                 read::difficulty::check_best_tip_header(
+                     &state.latest_non_finalized_state(),
 diff --git a/zebra-state/src/service/check/difficulty.rs b/zebra-state/src/service/check/difficulty.rs
-index b875c115c8d24897f94cad95a294d7807fb4bdfb..c058c9c4a95aef1ee05b5aedf9d0177dbf77b35e 100644
+index b875c11..c058c9c 100644
 --- a/zebra-state/src/service/check/difficulty.rs
 +++ b/zebra-state/src/service/check/difficulty.rs
 @@ -1,5 +1,10 @@
@@ -2968,7 +4039,7 @@ index b875c115c8d24897f94cad95a294d7807fb4bdfb..c058c9c4a95aef1ee05b5aedf9d0177d
  
      /// Calculate the `difficulty_threshold` for a candidate block, based on the
 diff --git a/zebra-state/src/service/non_finalized_state/chain.rs b/zebra-state/src/service/non_finalized_state/chain.rs
-index 6593f36931fa0c91323e57a724df51046f89a6d7..74933984017a3f05bad5a147b071a1d3c614f7ad 100644
+index 6593f36..7493398 100644
 --- a/zebra-state/src/service/non_finalized_state/chain.rs
 +++ b/zebra-state/src/service/non_finalized_state/chain.rs
 @@ -2717,9 +2717,10 @@ impl UpdateWith<(ValueBalance<NegativeAllowed>, Height, usize)> for Chain {
@@ -2983,8 +4054,22 @@ index 6593f36931fa0c91323e57a724df51046f89a6d7..74933984017a3f05bad5a147b071a1d3
          Solution::Common(_) => Solution::SERIALIZED_SIZE,
          Solution::Regtest(_) => Solution::REGTEST_SERIALIZED_SIZE,
      };
+diff --git a/zebra-state/src/service/non_finalized_state/tests/prop.rs b/zebra-state/src/service/non_finalized_state/tests/prop.rs
+index 953a554..0416a37 100644
+--- a/zebra-state/src/service/non_finalized_state/tests/prop.rs
++++ b/zebra-state/src/service/non_finalized_state/tests/prop.rs
+@@ -752,6 +752,9 @@ fn rebound_tip_equals_pushed_history_tree() -> Result<()> {
+         // A proposal skips proof of work, so its solution can have another length.
+         if resize_solution {
+             header.solution = match header.solution {
++                // TensorHash proposals and solved blocks both use the canonical zero-byte
++                // solution; this test only changes a legacy solution's wire length.
++                Solution::TensorHash => Solution::TensorHash,
+                 Solution::Common(_) => Solution::Regtest([0; 36]),
+                 Solution::Regtest(_) => Solution::default(),
+             };
 diff --git a/zebra-state/src/service/read/difficulty.rs b/zebra-state/src/service/read/difficulty.rs
-index 6cd9a142743ab560969dd32cb884722424cb119d..6d04fa2a590c95e4174582b1873d87a7da9b64a8 100644
+index 6cd9a14..705a771 100644
 --- a/zebra-state/src/service/read/difficulty.rs
 +++ b/zebra-state/src/service/read/difficulty.rs
 @@ -410,8 +410,10 @@ fn difficulty_time_and_history_tree(
@@ -3019,8 +4104,58 @@ index 6cd9a142743ab560969dd32cb884722424cb119d..6d04fa2a590c95e4174582b1873d87a7
  
      Ok(result)
  }
+@@ -738,3 +741,49 @@ mod tests {
+         );
+     }
+ }
++
++/// Validate only the bounded header context on any committed chain, without DAGs,
++/// transaction verification, history-tree construction, or publishing mining work.
++/// `false` means the parent is not committed yet; invalid known context is an error.
++pub fn check_pow_context(
++    non_finalized_state: &NonFinalizedState,
++    db: &ZebraDb,
++    network: &Network,
++    header: &block::Header,
++    height: Height,
++) -> Result<bool, BoxError> {
++    if height > Height::MAX {
++        return Err("candidate height exceeds supported maximum".into());
++    }
++    header.to_tensorhash_header()?;
++    header.time_is_valid_at(Utc::now(), &height, &header.hash())?;
++    let ancestors = any_chain_ancestor_iter::<block::Header>(
++        non_finalized_state,
++        db,
++        header.previous_block_hash,
++    );
++    let Some(parent_height) = ancestors.height else {
++        return Ok(false);
++    };
++    if db
++        .tip()
++        .is_some_and(|(finalized_height, _)| parent_height < finalized_height)
++    {
++        return Err("parent is below the finalized tip".into());
++    }
++    if parent_height.next().ok() != Some(height) {
++        return Err("candidate height is not parent height + 1".into());
++    }
++    let data: Vec<_> = ancestors
++        .take(pow_adjustment_block_span(network, height))
++        .map(|header| (header.difficulty_threshold, header.time))
++        .collect();
++    if data.is_empty() {
++        return Err("committed parent header is unavailable".into());
++    }
++    difficulty_threshold_and_time_are_valid(
++        header.difficulty_threshold,
++        AdjustedDifficulty::new_from_header_time(header.time, parent_height, network, data),
++    )?;
++    Ok(true)
++}
 diff --git a/zebrad/src/commands/start.rs b/zebrad/src/commands/start.rs
-index 18fe5b9d3df544b70b824ff7a0ea75f4363a68e2..a36d22434cfd5bf7b9e56675ab2187fd7c43dcc5 100644
+index 18fe5b9..a36d224 100644
 --- a/zebrad/src/commands/start.rs
 +++ b/zebrad/src/commands/start.rs
 @@ -93,7 +93,7 @@ use tower::{builder::ServiceBuilder, util::BoxService, ServiceExt};
@@ -3079,8 +4214,54 @@ index 18fe5b9d3df544b70b824ff7a0ea75f4363a68e2..a36d22434cfd5bf7b9e56675ab2187fd
          }
          let syncer_task_handle = tokio::spawn(syncer.sync().in_current_span());
  
+diff --git a/zebrad/src/components/inbound/tests/fake_peer_set.rs b/zebrad/src/components/inbound/tests/fake_peer_set.rs
+index 9f94cc9..d2a0536 100644
+--- a/zebrad/src/components/inbound/tests/fake_peer_set.rs
++++ b/zebrad/src/components/inbound/tests/fake_peer_set.rs
+@@ -1628,6 +1628,41 @@ async fn gossiped_block_router_error_scores_serving_peer() -> Result<(), BoxErro
+     Ok(())
+ }
+ 
++#[tokio::test(flavor = "multi_thread")]
++async fn invalid_pow_scores_serving_peer() -> Result<(), BoxError> {
++    use zebra_chain::work::difficulty::ParameterDifficulty;
++    use zebra_consensus::BlockError;
++
++    let _init_guard = zebra_test::init();
++    let block = zebra_chain::block::genesis::regtest_genesis_block();
++    let peer = PeerSocketAddr::from(([192, 168, 180, 42], 10_000));
++    let hash = block.hash();
++    let verifier = Buffer::new(
++        BoxService::new(tower::service_fn(
++            move |_req: zebra_consensus::Request| async move {
++                let error = BlockError::DifficultyFilter(
++                    Height(0),
++                    hash,
++                    Mainnet.target_difficulty_limit(),
++                    Mainnet,
++                );
++                Err::<zebra_chain::block::Hash, RouterError>(RouterError::from(
++                    VerifyBlockError::from(error),
++                ))
++            },
++        )),
++        10,
++    );
++    let (mut inbound, mut peer_set, mut reports) = setup_gossiped_block_misbehavior(verifier).await;
++    advertise_and_serve_block(&mut inbound, &mut peer_set, block, peer, peer).await?;
++    let report = poll_for_misbehavior_report(&mut inbound, &mut reports).await;
++    assert_eq!(
++        report.as_ref().map(|r| (r.addr, r.score)),
++        Some((peer, 100))
++    );
++    Ok(())
++}
++
+ /// The misbehaviour report is attached to the peer that served the invalid block, not to
+ /// the advertiser that announced it: the download task takes the reported address from the
+ /// `Blocks` response, which is set by the connection that actually delivered the bytes.
 diff --git a/zebrad/src/components/sync.rs b/zebrad/src/components/sync.rs
-index e092c66cbd8bce03a4fa58b48faf227649c55a70..ce1969193f577b58bbbbfebe02a9df5f486bb924 100644
+index e092c66..ce19691 100644
 --- a/zebrad/src/components/sync.rs
 +++ b/zebrad/src/components/sync.rs
 @@ -600,6 +600,9 @@ where
@@ -3094,7 +4275,7 @@ index e092c66cbd8bce03a4fa58b48faf227649c55a70..ce1969193f577b58bbbbfebe02a9df5f
          let past_lookahead_limit_receiver = zs::WatchReceiver::new(past_lookahead_limit_receiver);
  
 diff --git a/zebrad/src/components/sync/end_of_support.rs b/zebrad/src/components/sync/end_of_support.rs
-index b36bec405c05c3f21ea8ab5ba9bb9673908f7c19..d2c2deacae6669b7ed69e8f55fd61b4dfd6ce77b 100644
+index b36bec4..d2c2dea 100644
 --- a/zebrad/src/components/sync/end_of_support.rs
 +++ b/zebrad/src/components/sync/end_of_support.rs
 @@ -29,30 +29,21 @@ pub const EOS_PANIC_MESSAGE_HEADER: &str = "Zebra refuses to run";
@@ -3148,7 +4329,7 @@ index b36bec405c05c3f21ea8ab5ba9bb9673908f7c19..d2c2deacae6669b7ed69e8f55fd61b4d
  
  /// Returns the height after which Zebra warns about the end of support: the estimated height
 diff --git a/zebrad/src/components/sync/status.rs b/zebrad/src/components/sync/status.rs
-index 8c52017dc2a07e2c119c3ccc492873b44549e347..b699e36ed7bb5fb9d6bf1b37ad18cf4adb5227bb 100644
+index 8c52017..b699e36 100644
 --- a/zebrad/src/components/sync/status.rs
 +++ b/zebrad/src/components/sync/status.rs
 @@ -70,6 +70,13 @@ impl SyncStatus {

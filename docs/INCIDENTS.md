@@ -39,6 +39,22 @@ This file is the public engineering log of operational events, faults, restarts,
   2. Raised `--rate-limit-rpm 1200` in `wallet/deploy/tensorcash-wallet-api.service` and on `seed2`.
   3. Verified end-to-end in Chromium against live `https://testnet.nulrix.org` using the unpacked `v0.2.2` ZIP via real UI clicks: cold scan `17,264` blocks in `362.8 s` (`0` HTTP `429`), live `t -> z` confirmed at block `17,265` (`ff7a69bf2080015006aa12f35309ae3a9866ec796e97c92fe8647c5bb0af6d5f`, `32.17 s` Halo 2 proof), and live `z -> z` confirmed at block `17,274` (`01576fef86049bcbfca7d545b62f64459074dc6f3020f98ba8999f3c3b648cb9`, `32.23 s` Halo 2 proof).
 
+### INC-2026-12-24-01: Peer-Triggered TensorHash DAG/LightCache DoS Hardening & Epoch Prewarm (`m3.2-testnet0-p1`)
+
+- **Date (UTC):** `2026-12-24` (reported, verified, and rolled out to Testnet-0 at `16:01–16:06 UTC`, closed)
+- **Component:** Testnet-0 Zebra consensus/PoW admission (`zebra-consensus`, `zebra-state`, `zebra-rpc`, `zebrad`) on `seed1`, `seed2`, and `pool1`
+- **Reporter:** Independent pool operator report — thanks to **Mitch / miners.science** for reporting and helping validate the issue.
+- **Impact:** Peer-supplied blocks with missing/stale parents, invalid Merkle roots, or invalid PoW could trigger expensive cold TensorHash epoch dataset or 64 MiB LightCache initialization before cheap validation or peer scoring, and cold epoch boundary transitions could stall block verification.
+- **Root Cause:** TensorHash PoW verification ran prior to full cheap admission checks (header/Merkle/difficulty/committed-parent & finalized-tip admission), cold 64 MiB LightCache initialization lacked a post-generation cooldown against invalid-block churn, invalid PoW did not score serving peers in `zebra-network`, and next-epoch DAGs were built on demand at the boundary instead of prewarmed near the committed tip.
+- **Fix & Verification:**
+  - Updated canonical Zebra fork patch [`node/tensorcash-zebra-v8.0.1.patch`](../node/tensorcash-zebra-v8.0.1.patch) (`SHA-256: d0eea1ee909d2bf2787043cf01b9c3cc9551790aef122b3d06a0c53bc73fa4d8`, `git apply --check` clean on upstream `v8.0.1` `ffb7970`, `Cargo.lock` unchanged; Zebra commit `faa00ad`):
+    1. Added pre-PoW cheap admission (header, Merkle root, difficulty/bits, committed parent / finalized tip) before any cold LightCache/DAG allocation.
+    2. Added single-flight locking + `10s` post-generation cooldown (`LIGHT_CACHE_GENERATION_COOLDOWN`) on cold 64 MiB LightCache misses while keeping cache hits unthrottled.
+    3. Enabled serving-peer misbehaviour scoring on invalid PoW (verified live peer ban at `score=100` in `zebra-network`).
+    4. Added background next-epoch DAG prewarming near the committed tip boundary.
+  - Local verification passed: unit tests (`tensorhash_pow`, offline peer-scoring test without `tracing-test`), loopback release e2e across all 4 adversarial vectors (zero DAG/LightCache allocations on invalid pre-PoW blocks, sub-millisecond rejection, bounded RSS, real `zebra-network` peer disconnect), 105-block `MAINNET` and 1005-block finalized IBD across epoch boundaries, and 64 MiB cold LightCache cooldown enforcement.
+  - Zero-downtime rolling update completed across all 3 Testnet-0 nodes (`seed1` `server-usa`, `seed2` `server-paris`, `pool1` `server-pool`) with release binary `zebrad` (`SHA-256: cf15bb6138c13557acbefe36488e3821cdb81f94b1a99a52d9bc33ee3a5aca4d`; RC3 backup preserved at `/opt/tensorcash/bin/zebrad.bak-rc3-20261224`): all 3 nodes converged on height `22,136` (`42384e9cb16e22c29dc34174c57c0d5b19b360c6c36ae37ce55c41499731b55d`), `VmRSS ~1.97–2.18 GiB`, `tensorcash-wallet-api` and `tensorcash-pool` healthy.
+
 ## Template for Future Incidents
 
 ```markdown
